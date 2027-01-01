@@ -12,6 +12,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.objectweb.asm.Type;
+import studios.milkdromeda.octo.transform.bridge.BridgeRelease;
 
 /**
  * Members a library removed, rebuilt from what it has now.
@@ -396,6 +397,7 @@ public final class Shims {
     private static final String TOOL_NEW = "(L" + ITEM + "ToolMaterial;FF" + ITEM_PROPERTIES_D + ")V";
     private static final String STACK_D = "Lnet/minecraft/world/item/ItemStack;";
     private static final String INGREDIENT_D = "L" + CRAFTING + "Ingredient;";
+    private static final String IDENTIFIER_D = "Lnet/minecraft/resources/Identifier;";
     private static final String COMMON_D = "L" + CRAFTING + "Recipe$CommonInfo;";
     private static final String TEMPLATE_D = "Lnet/minecraft/world/item/ItemStackTemplate;";
     private static final String CRAFTING_BOOK_D = "L" + CRAFTING + "CraftingRecipe$CraftingBookInfo;";
@@ -442,6 +444,18 @@ public final class Shims {
             Map.entry(CRAFTING + "SmokingRecipe.<init>" + COOKING_OLD, new String[] { "cookingArguments", COOKING_NEW }),
             Map.entry(CRAFTING + "CampfireCookingRecipe.<init>" + COOKING_OLD,
                     new String[] { "cookingArguments", COOKING_NEW }),
+            // The classes those extend, which mods' own kinds extend too: their
+            // type and serializer were arguments as well (LeftOver).
+            Map.entry(CRAFTING + "AbstractCookingRecipe.<init>(L" + CRAFTING + "RecipeType;" + COOKING_OLD.substring(1),
+                    new String[] { "typedCookingArguments", COOKING_NEW }),
+            Map.entry(CRAFTING + "AbstractCookingRecipe.<init>(L" + CRAFTING + "RecipeType;" + IDENTIFIER_D
+                    + COOKING_OLD.substring(1), new String[] { "namedCookingArguments", COOKING_NEW }),
+            Map.entry(CRAFTING + "SingleItemRecipe.<init>(L" + CRAFTING + "RecipeType;L" + CRAFTING
+                    + "RecipeSerializer;Ljava/lang/String;" + INGREDIENT_D + STACK_D + ")V",
+                    new String[] { "typedSingleItemArguments", "(" + COMMON_D + INGREDIENT_D + TEMPLATE_D + ")V" }),
+            Map.entry(CRAFTING + "SingleItemRecipe.<init>(L" + CRAFTING + "RecipeType;L" + CRAFTING
+                    + "RecipeSerializer;" + IDENTIFIER_D + "Ljava/lang/String;" + INGREDIENT_D + STACK_D + ")V",
+                    new String[] { "namedSingleItemArguments", "(" + COMMON_D + INGREDIENT_D + TEMPLATE_D + ")V" }),
             Map.entry(CRAFTING + "StonecutterRecipe.<init>(Ljava/lang/String;" + INGREDIENT_D + STACK_D + ")V",
                     new String[] { "singleItemArguments", "(" + COMMON_D + INGREDIENT_D + TEMPLATE_D + ")V" }),
             // An item's particles were made from a stack until 26.x, from an item
@@ -747,7 +761,7 @@ public final class Shims {
     }
 
     static String preferredShimFor(String owner, String name, String descriptor) {
-        return RECIPE_SHIMS.get(owner + "." + name + descriptor);
+        return RECIPE_SHIMS.get(filed(owner + "." + name + descriptor));
     }
 
     /** {@code recipe.getResultItem(registries)}: the recipe's own, if it has one; else its result, made. */
@@ -917,7 +931,7 @@ public final class Shims {
 
     /** The converter and the constructor it feeds, for a constructor this version no longer has. */
     static String[] constructorConversion(String owner, String descriptor) {
-        return CONVERSIONS.get(owner + ".<init>" + descriptor);
+        return CONVERSIONS.get(filed(owner + ".<init>" + descriptor));
     }
 
     /** A converter's descriptor: the old arguments by the convention above, the new ones as an array. */
@@ -956,6 +970,26 @@ public final class Shims {
                         : staticField(categoryType, "MISC"), group == null ? "" : group);
         return new Object[] { commonInfo(owner, true), book, ingredient, template(owner, result), experience,
                 cookingTime };
+    }
+
+    public static Object[] typedCookingArguments(Object type, Object group, Object category, Object ingredient,
+            Object result, float experience, int cookingTime, Class<?> owner) {
+        return cookingArguments(group, category, ingredient, result, experience, cookingTime, owner);
+    }
+
+    public static Object[] namedCookingArguments(Object type, Object id, Object group, Object category,
+            Object ingredient, Object result, float experience, int cookingTime, Class<?> owner) {
+        return cookingArguments(group, category, ingredient, result, experience, cookingTime, owner);
+    }
+
+    public static Object[] typedSingleItemArguments(Object type, Object serializer, Object group, Object ingredient,
+            Object result, Class<?> owner) {
+        return singleItemArguments(group, ingredient, result, owner);
+    }
+
+    public static Object[] namedSingleItemArguments(Object type, Object serializer, Object id, Object group,
+            Object ingredient, Object result, Class<?> owner) {
+        return singleItemArguments(group, ingredient, result, owner);
     }
 
     /** {@code new ItemParticleOption(type, stack)}: the stack's item; stone for an empty one, which has none. */
@@ -1119,7 +1153,7 @@ public final class Shims {
     }
 
     static String shimFor(String owner, String name, String descriptor) {
-        String exact = SHIMS.get(owner + "." + name + descriptor);
+        String exact = SHIMS.get(filed(owner + "." + name + descriptor));
 
         if (exact != null) {
             return exact;
@@ -1127,7 +1161,7 @@ public final class Shims {
 
         // By arity, where the argument types moved too: NeoForge's ModelData
         // changed package with the methods taking it.
-        String[] byArity = BY_ARITY.get(owner + "." + name + "/" + Type.getArgumentTypes(descriptor).length);
+        String[] byArity = BY_ARITY.get(filed(owner) + "." + name + "/" + Type.getArgumentTypes(descriptor).length);
         return byArity != null && byArity[1].equals(descriptorFor(descriptor, false)) ? byArity[0] : null;
     }
 
@@ -1254,7 +1288,7 @@ public final class Shims {
 
     /** @return the shim's name for reading this instance field, or {@code null} when there is none */
     static String instanceFieldShimFor(String owner, String name, String descriptor) {
-        return INSTANCE_FIELD_SHIMS.get(owner + "." + name + ":" + descriptor);
+        return INSTANCE_FIELD_SHIMS.get(filed(owner + "." + name + ":" + descriptor));
     }
 
     private static volatile Object panorama;
@@ -1458,7 +1492,7 @@ public final class Shims {
 
     /** @return the shim's name for this static field, or {@code null} when there is none */
     static String fieldShimFor(String owner, String name, String descriptor) {
-        return FIELD_SHIMS.get(owner + "." + name + ":" + descriptor);
+        return FIELD_SHIMS.get(filed(owner + "." + name + ":" + descriptor));
     }
 
     static String owner() {
@@ -1687,11 +1721,28 @@ public final class Shims {
     }
 
     private static Class<?> game(Class<?> context, String name) {
+        BridgeRelease release = bridged;
+
         try {
-            return Class.forName(name, true, context.getClassLoader());
+            return Class.forName(release == null ? name
+                    : release.nameNow(name.replace('.', '/')).replace('/', '.'), true, context.getClassLoader());
         } catch (ClassNotFoundException e) {
             throw new IllegalStateException("the game's " + name + " is not reachable", e);
         }
+    }
+
+    /** The release everything here is written for, when the game is a later one. */
+    private static volatile BridgeRelease bridged;
+
+    /** Has the shims looked up and answered for a game past the release they are written for. */
+    public static void bridgeFrom(BridgeRelease release) {
+        bridged = release;
+    }
+
+    /** What a shim is filed under, for a member as the running game's names spell it. */
+    private static String filed(String member) {
+        BridgeRelease release = bridged;
+        return release == null ? member : release.then(member).orElse(member);
     }
 
     private static Object construct(Class<?> type, Class<?>[] parameters, Object... arguments) {

@@ -111,6 +111,22 @@ public final class ForgeMetadataParser implements MetadataParser {
         return out;
     }
 
+    /** The file a NeoForge mod lists the constants it adds to the game's enums in, or {@code null}. */
+    public static String enumExtensions(byte[] metadata) {
+        Config config = new TomlParser().parse(new StringReader(new String(metadata, StandardCharsets.UTF_8)));
+        List<UnmodifiableConfig> mods = config.getOrElse(List.of("mods"), List.of());
+
+        for (UnmodifiableConfig mod : mods) {
+            String named = string(mod, "enumExtensions", null);
+
+            if (named != null) {
+                return named;
+            }
+        }
+
+        return null;
+    }
+
     private void readDependencies(Config config, String modId, ModMetadata.Builder builder) {
         Optional<UnmodifiableConfig> block = config.getOptional(List.of("dependencies"));
 

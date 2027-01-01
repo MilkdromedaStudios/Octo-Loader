@@ -70,6 +70,17 @@ public final class ClassRelinker implements Transformer {
     /** Families of packages a moved class is looked for within. */
     private static final List<String> FAMILIES = List.of("net/minecraft/", "com/mojang/", "net/fabricmc/fabric/");
 
+    /**
+     * Classes something of another name took over from, which neither rule can
+     * tell: asked only when the first is absent and the second is there.
+     */
+    private static final Map<String, String> SUCCESSORS = Map.of(
+            "net/minecraft/util/random/WeightedRandomList", "net/minecraft/util/random/WeightedList",
+            "net/minecraft/util/random/SimpleWeightedRandomList", "net/minecraft/util/random/WeightedList",
+            "net/minecraft/util/random/SimpleWeightedRandomList$Builder",
+            "net/minecraft/util/random/WeightedList$Builder",
+            "net/minecraft/util/random/WeightedEntry$Wrapper", "net/minecraft/util/random/Weighted");
+
     private final Predicate<String> exists;
     private final Map<String, List<String>> bySimpleName;
     private final Map<String, Optional<String>> decisions = new ConcurrentHashMap<>();
@@ -193,6 +204,12 @@ public final class ClassRelinker implements Transformer {
     }
 
     private Optional<String> search(String missing) {
+        String successor = SUCCESSORS.get(missing);
+
+        if (successor != null && exists.test(successor)) {
+            return found(missing, successor);
+        }
+
         int dollar = missing.indexOf('$');
 
         // An inner class moves with its outer one.

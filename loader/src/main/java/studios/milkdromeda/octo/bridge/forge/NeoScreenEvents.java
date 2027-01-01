@@ -127,10 +127,25 @@ public final class NeoScreenEvents {
         Game game = Game.of(screen);
 
         if (game.extractScreen != null) {
-            invoke(game.extractScreen, null, screen, new Stack<>(), graphics, mouseX, mouseY, partialTick);
+            invoke(game.extractScreen, null, fitted(game.extractScreen, screen, new Stack<>(), graphics, mouseX, mouseY,
+                    partialTick));
         } else {
-            invoke(game.extract, screen, graphics, mouseX, mouseY, partialTick);
+            invoke(game.extract, screen, fitted(game.extract, graphics, mouseX, mouseY, partialTick));
         }
+    }
+
+    /** The same since 26.4, where the extractor knows the mouse and the tick itself. */
+    public static void extract(Object screen, Object graphics) throws Throwable {
+        Game game = Game.of(screen);
+
+        // NeoForge's own method may be of the release before, which is told.
+        extract(screen, graphics, game.told(graphics, "mouseX").intValue(),
+                game.told(graphics, "mouseY").intValue(), game.told(graphics, "partialTicks").floatValue());
+    }
+
+    /** As many of the arguments as the method takes. */
+    private static Object[] fitted(Method method, Object... arguments) {
+        return java.util.Arrays.copyOf(arguments, Math.min(arguments.length, method.getParameterCount()));
     }
 
     // ---------------------------------------------------------------- input
@@ -317,8 +332,7 @@ public final class NeoScreenEvents {
                         Class.forName("net.minecraft.client.gui.components.events.GuiEventListener", false, loader));
                 removeWidget.setAccessible(true);
                 Class<?> graphics = Class.forName("net.minecraft.client.gui.GuiGraphicsExtractor", false, loader);
-                extract = screenType.getMethod("extractRenderStateWithTooltipAndSubtitles", graphics, int.class,
-                        int.class, float.class);
+                extract = told(screenType, "extractRenderStateWithTooltipAndSubtitles", graphics);
                 currentScreen = Class.forName("net.minecraft.client.gui.Gui", true, loader).getMethod("screen");
                 children = declaredField(screenType, "children");
                 renderables = declaredField(screenType, "renderables");
@@ -340,9 +354,8 @@ public final class NeoScreenEvents {
                 postMethod = Class.forName("net.neoforged.bus.api.IEventBus", false, loader).getMethod("post",
                         Class.forName("net.neoforged.bus.api.Event", false, loader));
                 hooks = Class.forName("net.neoforged.neoforge.client.ClientHooks", true, loader);
-                extractHook = hooks.getMethod("extractScreen", screenType, Stack.class,
-                        Class.forName("net.minecraft.client.gui.GuiGraphicsExtractor", false, loader), int.class,
-                        int.class, float.class);
+                extractHook = told(hooks, "extractScreen", screenType, Stack.class,
+                        Class.forName("net.minecraft.client.gui.GuiGraphicsExtractor", false, loader));
             } catch (Throwable e) {
                 Failures.rethrowIfFatal(e);
                 LOG.debug("NeoForge's screen events are not here: {}", e.toString());
@@ -352,6 +365,32 @@ public final class NeoScreenEvents {
             post = postMethod;
             hooksType = hooks;
             extractScreen = bus == null ? null : extractHook;
+        }
+
+        /** The method told the mouse and the tick, or the one that is not any more. */
+        private static Method told(Class<?> type, String name, Class<?>... first) throws NoSuchMethodException {
+            Class<?>[] all = java.util.Arrays.copyOf(first, first.length + 3);
+            all[first.length] = int.class;
+            all[first.length + 1] = int.class;
+            all[first.length + 2] = float.class;
+
+            try {
+                return type.getMethod(name, all);
+            } catch (NoSuchMethodException e) {
+                return type.getMethod(name, first);
+            }
+        }
+
+        /** What the extractor says of the mouse or the tick. */
+        Number told(Object graphics, String name) throws ReflectiveOperationException {
+            Method method = methods.get("extractor." + name);
+
+            if (method == null) {
+                method = graphics.getClass().getMethod(name);
+                methods.put("extractor." + name, method);
+            }
+
+            return (Number) method.invoke(graphics);
         }
 
         private static Field declaredField(Class<?> type, String name) throws NoSuchFieldException {

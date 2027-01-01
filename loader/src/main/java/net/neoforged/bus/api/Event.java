@@ -15,4 +15,13 @@ public abstract class Event {
     public void setCanceled(boolean cancel) {
         this.canceled = cancel;
     }
+
+    /** Past whatever an event overrides, for {@link ICancellableEvent}'s own. */
+    final void cancel(boolean cancel) {
+        this.canceled = cancel;
+    }
+
+    final boolean cancelled() {
+        return canceled;
+    }
 }

@@ -199,4 +199,18 @@ final class EventDispatcher {
     int size() {
         return listeners.size();
     }
+
+    /** Whether anything might want an event of this type: asked before one is made of something that happens often. */
+    boolean wants(Class<?> eventType) {
+        for (int i = 0; i < listeners.size(); i++) {
+            Listener listener = listeners.get(i);
+
+            if (listener.eventType() == null ? !listener.declined().contains(eventType)
+                    : listener.eventType().isAssignableFrom(eventType)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

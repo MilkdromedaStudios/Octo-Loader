@@ -4,6 +4,7 @@ import java.util.function.Consumer;
 
 import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.eventbus.api.EventPriority;
+import net.minecraftforge.eventbus.api.GenericEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
@@ -75,6 +76,35 @@ public final class OctoForgeEventBus implements IEventBus {
     }
 
     @Override
+    public <T extends GenericEvent<? extends F>, F> void addGenericListener(Class<F> genericType,
+            Consumer<T> consumer) {
+        addGenericListener(genericType, EventPriority.NORMAL, false, null, consumer);
+    }
+
+    @Override
+    public <T extends GenericEvent<? extends F>, F> void addGenericListener(Class<F> genericType,
+            EventPriority priority, Consumer<T> consumer) {
+        addGenericListener(genericType, priority, false, null, consumer);
+    }
+
+    @Override
+    public <T extends GenericEvent<? extends F>, F> void addGenericListener(Class<F> genericType,
+            EventPriority priority, boolean receiveCancelled, Consumer<T> consumer) {
+        addGenericListener(genericType, priority, receiveCancelled, null, consumer);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public <T extends GenericEvent<? extends F>, F> void addGenericListener(Class<F> genericType,
+            EventPriority priority, boolean receiveCancelled, Class<T> eventType, Consumer<T> consumer) {
+        dispatcher.addListener(eventType == null ? GenericEvent.class : eventType, event -> {
+            if (((GenericEvent<?>) event).getGenericType() == genericType) {
+                ((Consumer<Object>) (Consumer<?>) consumer).accept(event);
+            }
+        }, priority.ordinal(), receiveCancelled);
+    }
+
+    @Override
     public boolean post(Event event) {
         dispatcher.post(event);
         return event.isCancelable() && event.isCanceled();
@@ -86,6 +116,10 @@ public final class OctoForgeEventBus implements IEventBus {
      */
     void postAny(Object event) {
         dispatcher.post(event);
+    }
+
+    boolean wants(Class<?> eventType) {
+        return dispatcher.wants(eventType);
     }
 
     public int listenerCount() {

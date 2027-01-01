@@ -411,6 +411,13 @@ public final class MissingMemberTransformer implements Transformer {
                     declared.add(name + descriptor);
                     return null;
                 }
+
+                @Override
+                public org.objectweb.asm.FieldVisitor visitField(int access, String name, String descriptor,
+                        String signature, Object value) {
+                    declared.add(name + ":" + descriptor);
+                    return null;
+                }
             }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         }
 
@@ -514,6 +521,63 @@ public final class MissingMemberTransformer implements Transformer {
             }
 
             return ancestor != null && isGameSide(ancestor) && lookup.guards(ancestor) ? ancestor : null;
+        }
+
+        /**
+         * The game class a field named on one of the mod's own classes is
+         * really of, when the game no longer has it or has closed it. Compilers
+         * name the class at hand, not the one that declares the field: Wither
+         * Storm sets {@code WitherStormEntity.noCulling}, which it had from
+         * {@code Entity}, and the boss could not be made.
+         *
+         * @return that game class, or {@code null} when the field is the mod's own or still there
+         */
+        private String inheritedFieldGap(String owner, String name, String descriptor) {
+            if (isGameSide(owner) || owner.startsWith("java/")
+                    || !owner.equals(className) && !isOwnClass(context, owner)) {
+                return null;
+            }
+
+            String type = owner;
+
+            for (int depth = 0; type != null && depth < 16 && !isGameSide(type); depth++) {
+                if (type.startsWith("java/")) {
+                    return null;
+                }
+
+                if (type.equals(className)) {
+                    if (declared.contains(name + ":" + descriptor)) {
+                        return null;
+                    }
+
+                    type = superName;
+                    continue;
+                }
+
+                String above = lookup.superName(type);
+
+                // Declared here: no class above has it, and this one answers.
+                if (!Boolean.FALSE.equals(lookup.hasField(type, name, descriptor)) && (above == null
+                        || Boolean.FALSE.equals(lookup.hasField(above, name, descriptor)))) {
+                    return null;
+                }
+
+                type = above;
+            }
+
+            if (type == null || !isGameSide(type) || !lookup.guards(type)) {
+                return null;
+            }
+
+            // A constant from one of the class's interfaces.
+            for (String iface : interfaces) {
+                if (!Boolean.FALSE.equals(lookup.hasField(iface, name, descriptor))) {
+                    return null;
+                }
+            }
+
+            return Boolean.FALSE.equals(lookup.hasField(type, name, descriptor))
+                    || fieldInaccessible(type, name, descriptor) ? type : null;
         }
 
         /**
@@ -1627,7 +1691,10 @@ public final class MissingMemberTransformer implements Transformer {
                         return true;
                     }
 
+                    int[] handed = keepArguments(descriptor);
+
                     if (convertedConstructorCall(owner, descriptor)) {
+                        handOver(handed, descriptor);
                         return true;
                     }
 
@@ -1716,7 +1783,70 @@ public final class MissingMemberTransformer implements Transformer {
                     changed = true;
                     record(context, owner, "<init>" + descriptor, className,
                             "it is gone, so the superclass is built through <init>" + simplest);
+                    handOver(handed, descriptor);
                     return true;
+                }
+
+                /** Whether a superclass may come to ask the class itself for what it was handed as this. */
+                private boolean isAskedFor(Type type) {
+                    return type.getSort() == Type.OBJECT && type.getInternalName().startsWith("net/minecraft/");
+                }
+
+                /**
+                 * Copies what a {@code super(...)} is handed, for the superclass
+                 * to ask for later; {@code null} where it is nothing of the game's.
+                 */
+                private int[] keepArguments(String descriptor) {
+                    Type[] arguments = Type.getArgumentTypes(descriptor);
+                    boolean any = false;
+
+                    for (Type argument : arguments) {
+                        any |= isAskedFor(argument);
+                    }
+
+                    if (!any || classVersion < Opcodes.V1_5) {
+                        return null;
+                    }
+
+                    int[] slots = new int[arguments.length];
+
+                    for (int i = 0; i < arguments.length; i++) {
+                        slots[i] = nextFree;
+                        nextFree += arguments[i].getSize();
+                    }
+
+                    for (int i = arguments.length - 1; i >= 0; i--) {
+                        super.visitVarInsn(arguments[i].getOpcode(Opcodes.ISTORE), slots[i]);
+                    }
+
+                    for (int i = 0; i < arguments.length; i++) {
+                        super.visitVarInsn(arguments[i].getOpcode(Opcodes.ILOAD), slots[i]);
+                    }
+
+                    return slots;
+                }
+
+                private void handOver(int[] slots, String descriptor) {
+                    if (slots == null) {
+                        return;
+                    }
+
+                    Type[] arguments = Type.getArgumentTypes(descriptor);
+                    super.visitVarInsn(Opcodes.ALOAD, 0);
+                    pushInt(mv, arguments.length);
+                    super.visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/Object");
+
+                    for (int i = 0; i < arguments.length; i++) {
+                        if (isAskedFor(arguments[i])) {
+                            super.visitInsn(Opcodes.DUP);
+                            pushInt(mv, i);
+                            super.visitVarInsn(Opcodes.ALOAD, slots[i]);
+                            super.visitInsn(Opcodes.AASTORE);
+                        }
+                    }
+
+                    super.visitMethodInsn(Opcodes.INVOKESTATIC, "studios/milkdromeda/octo/bridge/LeftOver", "keep",
+                            "(Ljava/lang/Object;[Ljava/lang/Object;)V", false);
                 }
 
                 /**
@@ -2059,6 +2189,11 @@ public final class MissingMemberTransformer implements Transformer {
                 @Override
                 public void visitFieldInsn(int opcode, String owner, String name, String descriptor) {
                     justMade = null;
+                    String inherited = inheritedFieldGap(owner, name, descriptor);
+
+                    if (inherited != null) {
+                        owner = inherited;
+                    }
 
                     // A field still there under its old name, meaning something
                     // else now: only for a mod written when it meant the old thing.

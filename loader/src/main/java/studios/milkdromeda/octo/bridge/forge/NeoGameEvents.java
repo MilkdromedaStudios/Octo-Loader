@@ -43,6 +43,7 @@ public final class NeoGameEvents {
 
     public static void clientTick(Object minecraft, boolean pre) {
         post(minecraft, "net.neoforged.neoforge.client.event.ClientTickEvent$" + (pre ? "Pre" : "Post"));
+        ForgeGameEvents.clientTick(pre);
     }
 
     public static void serverTick(Object server, Object hasTime, boolean pre) {
@@ -57,18 +58,22 @@ public final class NeoGameEvents {
             // initServer, where NeoForge posts it.
             if (first) {
                 post(server, EVENT + "server.ServerStartedEvent", server);
+                ForgeGameEvents.post(server, "server.ServerStartedEvent");
             }
         }
 
         post(server, EVENT + "tick.ServerTickEvent$" + (pre ? "Pre" : "Post"), hasTime, server);
+        ForgeGameEvents.serverTick(server, hasTime, pre);
     }
 
     public static void levelTick(Object level, Object hasTime, boolean pre) {
         post(level, EVENT + "tick.LevelTickEvent$" + (pre ? "Pre" : "Post"), hasTime, level);
+        ForgeGameEvents.levelTick(level, hasTime, pre);
     }
 
     public static void playerTick(Object player, boolean pre) {
         post(player, EVENT + "tick.PlayerTickEvent$" + (pre ? "Pre" : "Post"), player);
+        ForgeGameEvents.playerTick(player, pre);
     }
 
     // -------------------------------------------------------------- lifecycle
@@ -76,18 +81,22 @@ public final class NeoGameEvents {
     public static void serverAboutToStart(Object server) {
         currentServer(server, server);
         post(server, EVENT + "server.ServerAboutToStartEvent", server);
+        ForgeGameEvents.post(server, "server.ServerAboutToStartEvent");
     }
 
     public static void serverStarting(Object server) {
         post(server, EVENT + "server.ServerStartingEvent", server);
+        ForgeGameEvents.post(server, "server.ServerStartingEvent");
     }
 
     public static void serverStopping(Object server) {
         post(server, EVENT + "server.ServerStoppingEvent", server);
+        ForgeGameEvents.post(server, "server.ServerStoppingEvent");
     }
 
     public static void serverStopped(Object server) {
         post(server, EVENT + "server.ServerStoppedEvent", server);
+        ForgeGameEvents.post(server, "server.ServerStoppedEvent");
         currentServer(server, null);
 
         synchronized (STARTED) {
@@ -97,8 +106,10 @@ public final class NeoGameEvents {
 
     public static void registerCommands(Object commands, Object selection, Object context) {
         try {
-            Object dispatcher = commands.getClass().getMethod("getDispatcher").invoke(commands);
-            post(commands, EVENT + "RegisterCommandsEvent", dispatcher, selection, context);
+            boolean itself = commands.getClass().getName().equals("com.mojang.brigadier.CommandDispatcher");
+            Object dispatcher = itself ? commands : commands.getClass().getMethod("getDispatcher").invoke(commands);
+            post(context, EVENT + "RegisterCommandsEvent", dispatcher, selection, context);
+            ForgeGameEvents.registerCommands(dispatcher, selection, context);
         } catch (ReflectiveOperationException | RuntimeException e) {
             report("RegisterCommandsEvent", e);
         }
@@ -106,10 +117,12 @@ public final class NeoGameEvents {
 
     public static void levelLoad(Object level) {
         post(level, EVENT + "level.LevelEvent$Load", level);
+        ForgeGameEvents.post(level, "level.LevelEvent$Load");
     }
 
     public static void levelUnload(Object level) {
         post(level, EVENT + "level.LevelEvent$Unload", level);
+        ForgeGameEvents.post(level, "level.LevelEvent$Unload");
     }
 
     /**
@@ -187,10 +200,12 @@ public final class NeoGameEvents {
 
     public static void playerLoggedIn(Object player) {
         post(player, EVENT + "entity.player.PlayerEvent$PlayerLoggedInEvent", player);
+        ForgeGameEvents.post(player, "entity.player.PlayerEvent$PlayerLoggedInEvent");
     }
 
     public static void playerLoggedOut(Object player) {
         post(player, EVENT + "entity.player.PlayerEvent$PlayerLoggedOutEvent", player);
+        ForgeGameEvents.post(player, "entity.player.PlayerEvent$PlayerLoggedOutEvent");
     }
 
     // ---------------------------------------------------------------- posting
@@ -282,6 +297,8 @@ public final class NeoGameEvents {
 
     /** NeoForge's record of the running server, which its patched server keeps and mods ask for. */
     private static void currentServer(Object anchor, Object server) {
+        ForgeGameEvents.currentServer(anchor, server);
+
         try {
             Class<?> hooks = Class.forName("net.neoforged.neoforge.server.ServerLifecycleHooks", true,
                     anchor.getClass().getClassLoader());

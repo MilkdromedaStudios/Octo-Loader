@@ -96,6 +96,7 @@ public final class ForgeRegistration {
         } finally {
             for (Object registry : opened) {
                 try {
+                    Registries.settle(registry);
                     registry.getClass().getMethod("freeze").invoke(registry);
                 } catch (Throwable e) {
                     Failures.rethrowIfFatal(e);

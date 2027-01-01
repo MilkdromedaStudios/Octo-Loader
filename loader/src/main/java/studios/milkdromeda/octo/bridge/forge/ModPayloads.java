@@ -210,8 +210,15 @@ public final class ModPayloads {
     public static Object codec(Map<?, ?> gameCodecs, Object id) {
         Class<?> type = registry;
 
-        if (type == null || id == null || gameCodecs.containsKey(id)) {
+        if (id == null || gameCodecs.containsKey(id)) {
             return null;
+        }
+
+        // A channel of Forge's as they were, whose bytes are the mod's to read.
+        Object channel = OldForgeNetwork.codec(id);
+
+        if (channel != null || type == null) {
+            return channel;
         }
 
         // NeoForge's own entity spawn data, which Octo sends itself (pairing).
@@ -261,12 +268,20 @@ public final class ModPayloads {
     public static boolean handle(Object listener, Object packet, boolean clientbound) {
         Class<?> type = registry;
 
-        if (type == null || packet == null) {
+        if (packet == null) {
             return false;
         }
 
         try {
             Object payload = packet.getClass().getMethod("payload").invoke(packet);
+
+            if (OldForgeNetwork.handle(listener, payload, clientbound)) {
+                return true;
+            }
+
+            if (type == null) {
+                return false;
+            }
 
             if (clientbound && payload.getClass().getName()
                     .equals("net.neoforged.neoforge.network.payload.AdvancedAddEntityPayload")) {
@@ -419,7 +434,7 @@ public final class ModPayloads {
                 .invoke(listener, packet);
     }
 
-    private static Object field(Object owner, String name) throws ReflectiveOperationException {
+    static Object field(Object owner, String name) throws ReflectiveOperationException {
         for (Class<?> type = owner.getClass(); type != null; type = type.getSuperclass()) {
             try {
                 Field field = type.getDeclaredField(name);

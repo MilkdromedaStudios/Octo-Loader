@@ -112,6 +112,18 @@ public final class MixinTargets implements Transformer {
         this.classBytes = classBytes;
     }
 
+    /** What answers for the members newer releases of the game lost, for the accessors that name one. */
+    private studios.milkdromeda.octo.transform.bridge.GameBridges bridges;
+
+    /** How what the game hands a handler is made into what the handler was written for. */
+    private studios.milkdromeda.octo.transform.bridge.Fit fit;
+
+    public void useBridges(studios.milkdromeda.octo.transform.bridge.GameBridges bridges,
+            studios.milkdromeda.octo.transform.MemberIndex game) {
+        this.bridges = bridges;
+        this.fit = bridges == null ? null : new studios.milkdromeda.octo.transform.bridge.Fit(game, bridges);
+    }
+
     /** Every target this had to re-aim or give up on, for the launch summary. */
     public Set<String> adjustments() {
         return new LinkedHashSet<>(adjustments);
@@ -159,6 +171,7 @@ public final class MixinTargets implements Transformer {
             return bytes;
         }
 
+        boolean widened = context.mod() != null && context.mod().isFromAnotherVersion() && widen(declaration);
         List<Target> targets = readTargets(declaration);
 
         if (targets.isEmpty()) {
@@ -194,7 +207,7 @@ public final class MixinTargets implements Transformer {
 
         for (MethodNode method : mixin.methods) {
             if (!method.name.startsWith("<") && addsToTarget(method)) {
-                added.add(new Member(method.name, method.desc));
+                added.add(new Member(method.name, method.desc, className, method.access));
             }
         }
 
@@ -203,14 +216,15 @@ public final class MixinTargets implements Transformer {
 
             for (Target target : targets) {
                 List<Member> methods = new ArrayList<>(target.methods());
-                methods.addAll(added);
+                added.forEach(member -> methods.add(new Member(member.name(), member.descriptor(), target.name(),
+                        member.access())));
                 merged.add(new Target(target.name(), methods, target.fields()));
             }
 
             targets = merged;
         }
 
-        boolean changed = false;
+        boolean changed = widened;
 
         List<MethodNode> adapters = new ArrayList<>();
 
@@ -222,8 +236,12 @@ public final class MixinTargets implements Transformer {
 
         mixin.methods.addAll(adapters);
 
-        for (FieldNode field : mixin.fields) {
+        for (FieldNode field : List.copyOf(mixin.fields)) {
             changed |= adaptShadowField(mixin, className, field, targets, context);
+        }
+
+        for (MethodNode method : List.copyOf(mixin.methods)) {
+            changed |= forwardShadowMethod(mixin, className, method, targets, context);
         }
 
         if (!changed) {
@@ -276,6 +294,32 @@ public final class MixinTargets implements Transformer {
         return out;
     }
 
+    /** What was meant for a type is for the one above it that took its place ({@code WidenedTypes}). */
+    private boolean widen(AnnotationNode declaration) {
+        boolean changed = false;
+
+        if (value(declaration, "value") instanceof List<?> types) {
+            List<Object> out = new ArrayList<>(types);
+
+            for (int i = 0; i < out.size(); i++) {
+                String wider = out.get(i) instanceof Type type
+                        ? studios.milkdromeda.octo.transform.WidenedTypes.of(type.getInternalName()) : null;
+
+                if (wider != null && !out.get(i).equals(Type.getObjectType(wider))
+                        && !shapeOf(wider).methods().isEmpty()) {
+                    out.set(i, Type.getObjectType(wider));
+                    changed = true;
+                }
+            }
+
+            if (changed) {
+                put(declaration, "value", out);
+            }
+        }
+
+        return changed;
+    }
+
     private static Set<String> targetNames(AnnotationNode declaration) {
         Set<String> names = new LinkedHashSet<>();
 
@@ -322,11 +366,11 @@ public final class MixinTargets implements Transformer {
                 }
 
                 for (MethodNode method : node.methods) {
-                    methods.add(new Member(method.name, method.desc));
+                    methods.add(new Member(method.name, method.desc, current, method.access));
                 }
 
                 for (FieldNode field : node.fields) {
-                    fields.add(new Member(field.name, field.desc));
+                    fields.add(new Member(field.name, field.desc, current, field.access));
                 }
 
                 current = "java/lang/Object".equals(node.superName) ? null : node.superName;
@@ -582,6 +626,13 @@ public final class MixinTargets implements Transformer {
             put(annotation, "method", rewritten);
         }
 
+        changed |= softenCapture(annotation, context);
+
+        if (anyResolved && INJECT.equals(annotation.desc)) {
+            changed |= HandlerFit.fit(this, mixin, adapters, className, method, annotation,
+                    changed ? rewritten : specs, specs, targets, context);
+        }
+
         if (anyResolved || isOptional(annotation)) {
             return changed;
         }
@@ -593,6 +644,24 @@ public final class MixinTargets implements Transformer {
         put(annotation, "expect", 0);
         note(context, className, method.name + ": nothing matching " + String.join(", ", specs)
                 + " exists in this version, so that injection is skipped rather than failing the launch");
+        return true;
+    }
+
+    /**
+     * An injector that captures the target's local variables fails its whole
+     * target when they are not as the mod's Minecraft had them: every mixin
+     * of a skeleton was lost over one arrow. For a mod from another version
+     * it costs that injector.
+     */
+    private static boolean softenCapture(AnnotationNode annotation, TransformContext context) {
+        if (context.mod() == null || !context.mod().isFromAnotherVersion()
+                || !(value(annotation, "locals") instanceof String[] locals) || locals.length < 2
+                || !locals[1].equals("CAPTURE_FAILHARD") && !locals[1].equals("CAPTURE_FAILEXCEPTION")) {
+            return false;
+        }
+
+        locals[1] = "CAPTURE_FAILSOFT";
+        put(annotation, "require", 0);
         return true;
     }
 
@@ -714,9 +783,30 @@ public final class MixinTargets implements Transformer {
         String descriptor = accessedFieldDescriptor(method);
 
         for (Target target : targets) {
-            if (target.hasField(wanted, descriptor)) {
+            Member found = descriptor == null ? null : Target.find(target.fields(), wanted, descriptor);
+
+            if (found == null && target.hasField(wanted, descriptor)) {
                 return false;
             }
+
+            if (found == null) {
+                continue;
+            }
+
+            // Mixin looks in the target alone: a field that moved to what it
+            // extends, as a boat's did, fails the whole accessor mixin.
+            if (found.owner().equals(target.name())) {
+                return false;
+            }
+
+            UnmergedCalls.retireToField(method, accessor, found.owner(), wanted);
+            note(context, className, method.name + ": " + wanted + " is in " + found.owner() + " now, so the accessor "
+                    + "reaches it there");
+            return true;
+        }
+
+        if (descriptor != null && bridged(className, method, accessor, wanted, descriptor, targets, context)) {
+            return true;
         }
 
         String resolved = null;
@@ -730,7 +820,7 @@ public final class MixinTargets implements Transformer {
             }
 
             if (resolved == null && descriptor != null) {
-                resolved = target.onlyFieldOfType(descriptor);
+                resolved = target.own().onlyFieldOfType(descriptor);
             }
 
             if (resolved != null) {
@@ -760,9 +850,33 @@ public final class MixinTargets implements Transformer {
         }
 
         for (Target target : targets) {
-            if (target.hasMethod(wanted, method.desc)) {
+            Member found = Target.find(target.methods(), wanted, method.desc);
+
+            if (found != null && !found.owner().equals(target.name()) && wanted.charAt(0) != '<') {
+                UnmergedCalls.retireToCall(method, invoker, found.owner(), wanted, method.desc);
+                note(context, className, method.name + ": " + wanted + " is in " + found.owner()
+                        + " now, so the invoker calls it there");
+                return true;
+            }
+
+            if (found != null) {
                 return false;
             }
+        }
+
+        // A constructor says nothing of what it makes; an invoker of one does.
+        if (wanted.equals("<init>")) {
+            String constructor = method.desc.substring(0, method.desc.indexOf(')') + 1) + "V";
+
+            for (Target target : targets) {
+                if (Target.find(target.own().methods(), wanted, constructor) != null) {
+                    return false;
+                }
+            }
+        }
+
+        if (bridged(className, method, invoker, wanted, null, targets, context)) {
+            return true;
         }
 
         // There under the same name, its parameters narrowed or widened:
@@ -783,9 +897,14 @@ public final class MixinTargets implements Transformer {
             }
         }
 
+        // By name alone mixin does not take it: the invoker would fail, and the
+        // whole mixin with it.
         for (Target target : targets) {
             if (target.hasMethod(wanted, null)) {
-                return false;
+                retire(method, invoker);
+                note(context, className, method.name + ": " + wanted + " takes something else in this version, so "
+                        + "the invoker answers a default");
+                return true;
             }
         }
 
@@ -815,6 +934,74 @@ public final class MixinTargets implements Transformer {
         note(context, className, method.name + ": this version has no method " + wanted
                 + " nor one like it, so the invoker answers a default");
         return true;
+    }
+
+    /**
+     * An accessor or invoker for a member something answers for, made an
+     * ordinary method that asks it.
+     *
+     * @param field the type of the field an accessor is for, or {@code null} for an invoker
+     */
+    private boolean bridged(String className, MethodNode method, AnnotationNode annotation, String wanted,
+            String field, List<Target> targets, TransformContext context) {
+        if (bridges == null) {
+            return false;
+        }
+
+        boolean isStatic = (method.access & org.objectweb.asm.Opcodes.ACC_STATIC) != 0;
+        Type returned = Type.getReturnType(method.desc);
+
+        for (Target target : targets) {
+            String receiver = isStatic ? "(" : "(L" + target.name() + ";";
+            var bridge = field == null ? bridges.call(target.name(), wanted, receiver + method.desc.substring(1))
+                    : returned.getSort() == Type.VOID ? bridges.write(target.name(), wanted, field)
+                    : bridges.read(target.name(), wanted, field);
+
+            if (bridge == null) {
+                continue;
+            }
+
+            retire(method, annotation);
+            org.objectweb.asm.tree.InsnList body = new org.objectweb.asm.tree.InsnList();
+            int slot = 0;
+
+            if (!isStatic) {
+                body.add(new org.objectweb.asm.tree.VarInsnNode(org.objectweb.asm.Opcodes.ALOAD, slot++));
+                body.add(new org.objectweb.asm.tree.TypeInsnNode(org.objectweb.asm.Opcodes.CHECKCAST, target.name()));
+            }
+
+            // One that answers for every field of a class is told which.
+            if (bridge.descriptor().startsWith("(Ljava/lang/String;") && field != null) {
+                body.add(new org.objectweb.asm.tree.LdcInsnNode(wanted));
+
+                if (bridge.descriptor().startsWith("(Ljava/lang/String;Ljava/lang/String;)")) {
+                    body.add(new org.objectweb.asm.tree.LdcInsnNode(field));
+                }
+            }
+
+            for (Type argument : Type.getArgumentTypes(method.desc)) {
+                body.add(new org.objectweb.asm.tree.VarInsnNode(
+                        argument.getOpcode(org.objectweb.asm.Opcodes.ILOAD), slot));
+                slot += argument.getSize();
+            }
+
+            body.add(new org.objectweb.asm.tree.MethodInsnNode(org.objectweb.asm.Opcodes.INVOKESTATIC, bridge.owner(),
+                    bridge.name(), bridge.descriptor(), bridge.onInterface()));
+
+            if (returned.getSort() >= Type.ARRAY && !returned.equals(bridge.result())) {
+                body.add(new org.objectweb.asm.tree.TypeInsnNode(org.objectweb.asm.Opcodes.CHECKCAST,
+                        returned.getInternalName()));
+            }
+
+            body.add(new org.objectweb.asm.tree.InsnNode(
+                    returned.getOpcode(org.objectweb.asm.Opcodes.IRETURN)));
+            method.instructions = body;
+            method.maxStack = slot + 4;
+            note(context, className, method.name + ": " + wanted + " is answered by " + bridge.name() + " now");
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -932,8 +1119,22 @@ public final class MixinTargets implements Transformer {
         String wanted = shadowedName(shadow, field.name);
 
         for (Target target : targets) {
-            if (target.hasField(wanted, null)) {
+            if (target.hasField(wanted, field.desc)) {
                 return false;
+            }
+        }
+
+        // There, and something else now: an item stack's item is a holder of
+        // one. Reached as it is, for what follows to make it what it was.
+        for (Target target : targets) {
+            if (target.hasField(wanted, null)) {
+                if (!ShadowForwards.field(mixin, field, target.name(), wanted)) {
+                    return false;
+                }
+
+                note(context, className, "shadowed field " + wanted + " holds something else in this version, so "
+                        + "the mixin reaches it directly");
+                return true;
             }
         }
 
@@ -1068,6 +1269,78 @@ public final class MixinTargets implements Transformer {
         return type.substring(type.lastIndexOf('/') + 1) + "." + chosen;
     }
 
+    /**
+     * A shadow of a method the target has in no form mixin would find, taken
+     * out of the mixin and called on the target instead, where a call to what
+     * the game no longer has is answered like any other.
+     */
+    private boolean forwardShadowMethod(ClassNode mixin, String className, MethodNode method, List<Target> targets,
+            TransformContext context) {
+        AnnotationNode shadow = annotation(allAnnotations(method), SHADOW);
+
+        if (shadow == null || context.mod() == null || !context.mod().isFromAnotherVersion() || targets.isEmpty()) {
+            return false;
+        }
+
+        String wanted = shadowedName(shadow, method.name);
+        List<String> names = new ArrayList<>(strings(value(shadow, "aliases")));
+        names.add(wanted);
+
+        for (Target target : targets) {
+            for (String name : names) {
+                if (target.hasMethod(name, method.desc)) {
+                    return false;
+                }
+            }
+        }
+
+        if (!ShadowForwards.method(mixin, method, targets.get(0).name(), wanted)) {
+            return false;
+        }
+
+        note(context, className, "shadowed method " + wanted + method.desc + " is not in this version, so the mixin "
+                + "calls what there is instead");
+        return true;
+    }
+
+    /** What an injector's handler needs to know of the methods its annotation names. */
+    record Found(String target, String name, String descriptor, boolean isStatic) {
+    }
+
+    /** The methods a target declares that an injector's specification names. */
+    static List<Found> found(List<?> targets, String spec) {
+        MemberRef reference = MemberRef.parse(spec);
+        List<Found> out = new ArrayList<>();
+
+        if (reference == null) {
+            return out;
+        }
+
+        for (Object each : targets) {
+            Target target = (Target) each;
+
+            for (Member member : target.methods()) {
+                if (member.name().equals(reference.name()) && member.owner().equals(target.name())
+                        && (reference.descriptor() == null || reference.descriptor().equals(member.descriptor()))) {
+                    out.add(new Found(target.name(), member.name(), member.descriptor(),
+                            (member.access() & org.objectweb.asm.Opcodes.ACC_STATIC) != 0));
+                }
+            }
+        }
+
+        return out;
+    }
+
+    /** What a specification says of the method's form, or {@code null}. */
+    static String descriptorOf(String spec) {
+        MemberRef reference = MemberRef.parse(spec);
+        return reference == null ? null : reference.descriptor();
+    }
+
+    studios.milkdromeda.octo.transform.bridge.Fit conversions() {
+        return fit;
+    }
+
     private boolean adaptShadowMethod(String className, MethodNode method, List<Target> targets,
             TransformContext context) {
         AnnotationNode shadow = annotation(allAnnotations(method), SHADOW);
@@ -1130,7 +1403,8 @@ public final class MixinTargets implements Transformer {
 
     // ------------------------------------------------------------- target shape
 
-    private record Member(String name, String descriptor) {
+    /** @param owner the class that declares it, which a target may only inherit it from */
+    private record Member(String name, String descriptor, String owner, int access) {
     }
 
     /** A target class flattened over its superclasses. */
@@ -1141,6 +1415,23 @@ public final class MixinTargets implements Transformer {
 
         boolean hasField(String memberName, String descriptor) {
             return has(fields, memberName, descriptor);
+        }
+
+        /** The member as the class nearest the target declares it, or {@code null}. */
+        static Member find(List<Member> members, String memberName, String descriptor) {
+            for (Member member : members) {
+                if (member.name().equals(memberName) && member.descriptor().equals(descriptor)) {
+                    return member;
+                }
+            }
+
+            return null;
+        }
+
+        /** The same target without what it inherits. */
+        Target own() {
+            return new Target(name, methods.stream().filter(member -> member.owner().equals(name)).toList(),
+                    fields.stream().filter(member -> member.owner().equals(name)).toList());
         }
 
         private static boolean has(List<Member> members, String memberName, String descriptor) {
@@ -1307,7 +1598,7 @@ public final class MixinTargets implements Transformer {
         return out;
     }
 
-    private void note(TransformContext context, String className, String description) {
+    void note(TransformContext context, String className, String description) {
         String entry = className.replace('/', '.') + ": " + description;
 
         if (adjustments.add(entry)) {

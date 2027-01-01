@@ -65,7 +65,7 @@ public final class ModRebuilder {
     private static final OctoLog LOG = OctoLog.of(ModRebuilder.class);
 
     /** Bumped whenever what a rebuild produces changes, so old caches are not reused. */
-    private static final int FORMAT = 20;
+    private static final int FORMAT = 22;
 
     private static final String MIXIN = "Lorg/spongepowered/asm/mixin/Mixin;";
 
@@ -90,10 +90,10 @@ public final class ModRebuilder {
 
     /** A plan: which table to rename through, and which rules to apply after. */
     /**
-     * @param renames what the game renamed after the newest published table,
-     *                applied as a second pass over what {@code names} produced
+     * @param renames what the game renamed after the newest published table, each
+     *                applied in turn over what {@code names} and the one before produced
      */
-    private record Plan(MappingSet names, MappingSet renames, TransformPipeline rules, String recipe,
+    private record Plan(MappingSet names, List<MappingSet> renames, TransformPipeline rules, String recipe,
             String description) {
     }
 
@@ -230,7 +230,7 @@ public final class ModRebuilder {
         List<String> recipe = new ArrayList<>();
         List<String> steps = new ArrayList<>();
         MappingSet names = MappingSet.EMPTY;
-        MappingSet renames = MappingSet.EMPTY;
+        List<MappingSet> renames = new ArrayList<>();
 
         // A mod that never names a game class has nothing to translate, whatever
         // era its class files suggest: a maths library compiled for Java 8 is
@@ -256,16 +256,22 @@ public final class ModRebuilder {
                     names = table.get();
                     recipe.add("names=" + table.get().name());
                     steps.add(describe(namespace) + (version == null ? "" : " " + version) + " -> today's names");
-                    renames = gameRenames(version);
-
-                    if (!renames.isEmpty()) {
-                        recipe.add("renames=" + renames.name() + "#" + renames.size());
-                        steps.add(renames.size() + " later rename(s) found by comparing jars");
-                    }
+                    renames.addAll(gameRenames(version));
                 } else {
                     steps.add("no " + describe(namespace) + " table could be had, names left as they are");
                 }
             }
+        } else if (runtimeEra == Era.UNOBFUSCATED && namesGoneClasses(mod)) {
+            // Built for an earlier year release, in the same kind of names, and
+            // naming a class that has moved or gone since.
+            String release = yearBuiltFor(mod);
+            mappings.yearToGame(release != null ? release : MappingProvider.BRIDGE, context.gameJars(),
+                    context.minecraftVersion(), side()).ifPresent(renames::add);
+        }
+
+        for (MappingSet set : renames) {
+            recipe.add("renames=" + set.name() + "#" + set.size());
+            steps.add(set.size() + " later rename(s) found by comparing jars (" + set.name() + ")");
         }
 
         // Tables the player supplied in .octo/mappings answer whatever the
@@ -285,7 +291,7 @@ public final class ModRebuilder {
             steps.add("API rules " + modEra + " -> " + runtimeEra);
         }
 
-        if (names.isEmpty() && rules.isEmpty()) {
+        if (names.isEmpty() && rules.isEmpty() && renames.isEmpty()) {
             return Optional.empty();
         }
 
@@ -295,18 +301,41 @@ public final class ModRebuilder {
         return Optional.of(new Plan(names, renames, rules, String.join(";", recipe), String.join(", ", steps)));
     }
 
+    private String side() {
+        return context.side().name().toLowerCase(Locale.ROOT);
+    }
+
     /**
      * What the running game renamed that no published table knows: since
      * 1.21.11, the last release with tables, and since the mod's own release
      * for members intermediary lost track of.
+     *
+     * <p>On a game newer than {@link MappingProvider#BRIDGE} that is two
+     * steps: to the bridge release exactly as a mod is taken there when that
+     * is what is running, and from it to this one. Compared directly, a
+     * member renamed twice is paired with neither of its names, and every
+     * bridge written for the first step would have to be written again.
      */
-    private MappingSet gameRenames(String release) {
-        String side = context.side().name().toLowerCase(Locale.ROOT);
-        MappingSet latest = mappings.latestToGame(context.gameJars(), context.minecraftVersion(), side)
-                .orElse(MappingSet.EMPTY);
+    private List<MappingSet> gameRenames(String release) {
+        List<Path> jars = context.gameJars();
+        String version = context.minecraftVersion();
+        String side = side();
+        MappingSet hop = MappingSet.EMPTY;
+
+        if (MappingProvider.isPastBridge(version)) {
+            Optional<Path> bridge = mappings.clientJar(MappingProvider.BRIDGE);
+
+            if (bridge.isPresent()) {
+                hop = mappings.sinceBridge(jars, version, side).orElse(MappingSet.EMPTY);
+                jars = List.of(bridge.get());
+                version = MappingProvider.BRIDGE;
+                side = "client";
+            }
+        }
+
+        MappingSet latest = mappings.latestToGame(jars, version, side).orElse(MappingSet.EMPTY);
         MappingSet own = release == null || release.equals(MappingProvider.LATEST_INTERMEDIARY) ? MappingSet.EMPTY
-                : mappings.releaseToGame(release, context.gameJars(), context.minecraftVersion(), side)
-                        .orElse(MappingSet.EMPTY);
+                : mappings.releaseToGame(release, jars, version, side).orElse(MappingSet.EMPTY);
 
         // That comparison is keyed in the release's own Mojang names, and is
         // applied after the published tables have moved the mod to 1.21.11's.
@@ -315,7 +344,84 @@ public final class ModRebuilder {
             own = own.unchangedBy(mappings.toCurrent(MappingNamespace.MOJANG, release).orElse(MappingSet.EMPTY));
         }
 
-        return latest.orElse(own);
+        List<MappingSet> out = new ArrayList<>();
+
+        for (MappingSet set : List.of(latest.orElse(own), hop)) {
+            if (!set.isEmpty()) {
+                out.add(set);
+            }
+        }
+
+        return out;
+    }
+
+    /** The game's hierarchy in the names every step before the last one speaks. */
+    private Map<String, List<String>> hierarchy() {
+        if (hierarchy == null) {
+            Optional<Path> bridge = MappingProvider.isPastBridge(context.minecraftVersion())
+                    ? mappings.clientJar(MappingProvider.BRIDGE) : Optional.empty();
+            hierarchy = VersionDiff.hierarchy(bridge.map(List::of).orElse(context.gameJars()));
+        }
+
+        return hierarchy;
+    }
+
+    private Map<String, List<String>> hierarchy;
+    private Set<String> gameClasses;
+
+    /**
+     * Whether a mod built for a year release names a game class this one does
+     * not have under that name. One that does not is as native here as it is
+     * in the release it names, and is left exactly as it is.
+     */
+    private boolean namesGoneClasses(LoadedMod mod) {
+        if (!MappingProvider.isPastBridge(context.minecraftVersion())
+                || !Files.isRegularFile(mod.effectivePath())) {
+            return false;
+        }
+
+        if (gameClasses == null) {
+            gameClasses = VersionDiff.hierarchy(context.gameJars()).keySet();
+        }
+
+        try (ZipFile zip = new ZipFile(mod.effectivePath().toFile())) {
+            Enumeration<? extends ZipEntry> entries = zip.entries();
+
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+
+                if (!entry.getName().endsWith(".class") || entry.getName().startsWith("META-INF/")) {
+                    continue;
+                }
+
+                try (InputStream in = zip.getInputStream(entry)) {
+                    for (String name : ClassRestorer.referencedClasses(in.readAllBytes())) {
+                        if (ClassRestorer.isGameClass(name) && !gameClasses.contains(name) && isFromTheGame(name)) {
+                            LOG.debug("{}: names {}, which this Minecraft does not have", mod.id(), name);
+                            return true;
+                        }
+                    }
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            LOG.debug("could not read the classes {} names: {}", mod.id(), e.toString());
+        }
+
+        return false;
+    }
+
+    /** A class the bridge release's jar has: {@code com.mojang} is also where the game's libraries live. */
+    private boolean isFromTheGame(String internalName) {
+        return hierarchy().containsKey(internalName);
+    }
+
+    /** The year release a mod's Minecraft range starts at, or {@code null}. */
+    static String yearBuiltFor(LoadedMod mod) {
+        return mod.metadata().minecraftDependency()
+                .filter(dependency -> !dependency.versions().isAny())
+                .map(dependency -> firstVersion(dependency.versions().lowerBound().raw()))
+                .filter(version -> version.matches("2\\d\\.\\d+(\\.\\d+)?"))
+                .orElse(null);
     }
 
     private static String describe(MappingNamespace namespace) {
@@ -333,7 +439,7 @@ public final class ModRebuilder {
      * the top. Only a real release id is accepted, because it is about to be
      * looked up in Mojang's version list.
      */
-    static String builtFor(LoadedMod mod) {
+    public static String builtFor(LoadedMod mod) {
         String declared = mod.metadata().declaredMinecraftVersion().orElse(null);
         String candidate = null;
 
@@ -439,7 +545,7 @@ public final class ModRebuilder {
             // class that declares it and a mod calls through a subtype:
             // Registry.get(key), called on BuiltInRegistries.BLOCK, a
             // DefaultedRegistry. Names the game kept are the same on both sides.
-            Map<String, List<String>> game = VersionDiff.hierarchy(context.gameJars());
+            Map<String, List<String>> game = hierarchy();
             Remapper remapper = plan.names().remapper(owner -> {
                 List<String> mine = parents.get(owner);
                 return mine != null ? mine : game.getOrDefault(owner, List.of());
@@ -447,7 +553,7 @@ public final class ModRebuilder {
             // A mod in Mojang's names with no refmap names the game in its
             // mixin annotations as plain text, which only this can translate.
             boolean mixinStrings = mod.candidate().namespace() == MappingNamespace.MOJANG && !hasRefmap(zip);
-            Remapper renamer = plan.renames().isEmpty() ? null : renamer(plan.renames(), parents, remapper);
+            List<Pass> passes = passes(plan.renames(), parents, mixinTargets, remapper);
             TransformContext transformContext = TransformContext.of(mod, name -> true);
             Set<String> written = new LinkedHashSet<>();
 
@@ -477,9 +583,10 @@ public final class ModRebuilder {
                                 ? MixinStrings.translate(bytes, remapper, mixinTargetsOf(bytes)) : bytes,
                                 remapper, plan, transformContext);
 
-                        if (renamer != null) {
-                            rewritten = rename(rewritten, renamer, mixinStrings);
+                        for (Pass pass : passes) {
+                            rewritten = rename(rewritten, pass.renamer(), mixinStrings);
                         }
+
                         String internal = new ClassReader(rewritten).getClassName();
                         outName = internal + ".class";
                         bytes = rewritten;
@@ -487,8 +594,8 @@ public final class ModRebuilder {
                     } else if (isNameBearingText(name)) {
                         bytes = rewriteText(name, bytes, plan.names(), remapper);
 
-                        if (renamer != null) {
-                            bytes = renameText(name, bytes, plan.renames(), renamer, targetsIn(mixinTargets, remapper));
+                        for (Pass pass : passes) {
+                            bytes = renameText(name, bytes, pass.renames(), pass.renamer(), pass.mixinTargets());
                         }
                     } else if (name.equals("META-INF/MANIFEST.MF")) {
                         bytes = stripDigests(bytes);
@@ -518,24 +625,51 @@ public final class ModRebuilder {
     }
 
     /**
-     * The second pass's remapper. Its names are the first pass's output, so
-     * the mod's own hierarchy is translated into them; the game's comes from
-     * the game's jars, for a renamed member a mod reaches through a subclass.
+     * One more renaming of what the steps before it produced.
+     *
+     * @param mixinTargets each mixin's targets, in the names this step takes
      */
-    private Remapper renamer(MappingSet renames, Map<String, List<String>> parents, Remapper first) {
-        Map<String, List<String>> game = VersionDiff.hierarchy(context.gameJars());
-        Map<String, List<String>> own = new java.util.HashMap<>();
+    private record Pass(MappingSet renames, Remapper renamer, Map<String, List<String>> mixinTargets) {
+    }
 
-        parents.forEach((owner, list) -> {
-            List<String> mapped = new ArrayList<>(list.size());
-            list.forEach(parent -> mapped.add(first.map(parent)));
-            own.put(first.map(owner), mapped);
-        });
+    /**
+     * The passes after the first. Each takes the names the one before it
+     * produced, so the mod's own hierarchy is translated into them in turn;
+     * the game's comes from the game's jars, for a renamed member a mod
+     * reaches through a subclass.
+     */
+    private List<Pass> passes(List<MappingSet> renames, Map<String, List<String>> parents,
+            Map<String, List<String>> mixinTargets, Remapper first) {
+        List<Pass> out = new ArrayList<>();
+        Map<String, List<String>> game = renames.isEmpty() ? Map.of() : hierarchy();
+        Map<String, List<String>> current = parents;
+        Map<String, List<String>> targets = mixinTargets;
+        Remapper before = first;
 
-        return renames.remapper(owner -> {
-            List<String> mine = own.get(owner);
-            return mine != null ? mine : game.getOrDefault(owner, List.of());
-        });
+        for (MappingSet set : renames) {
+            Map<String, List<String>> own = new HashMap<>();
+
+            for (Map.Entry<String, List<String>> entry : current.entrySet()) {
+                List<String> mapped = new ArrayList<>(entry.getValue().size());
+
+                for (String parent : entry.getValue()) {
+                    mapped.add(before.map(parent));
+                }
+
+                own.put(before.map(entry.getKey()), mapped);
+            }
+
+            targets = targetsIn(targets, before);
+            Remapper renamer = set.remapper(owner -> {
+                List<String> mine = own.get(owner);
+                return mine != null ? mine : game.getOrDefault(owner, List.of());
+            });
+            out.add(new Pass(set, renamer, targets));
+            current = own;
+            before = renamer;
+        }
+
+        return out;
     }
 
     private static byte[] rename(byte[] bytes, Remapper renamer, boolean mixinStrings) {
@@ -816,7 +950,8 @@ public final class ModRebuilder {
         String lower = name.toLowerCase(Locale.ROOT);
         return (lower.endsWith(".json") && lower.contains("refmap"))
                 || lower.endsWith(".accesswidener") || lower.endsWith(".classtweaker")
-                || lower.endsWith("accesstransformer.cfg");
+                || lower.endsWith("accesstransformer.cfg")
+                || lower.endsWith("enumextensions.json");
     }
 
     private static byte[] rewriteText(String name, byte[] bytes, MappingSet names, Remapper remapper) {

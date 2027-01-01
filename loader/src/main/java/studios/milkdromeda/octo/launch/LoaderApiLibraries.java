@@ -17,6 +17,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import studios.milkdromeda.octo.compat.mapping.MappingProvider;
 import studios.milkdromeda.octo.mod.ModFormat;
 import studios.milkdromeda.octo.mod.version.Version;
 import studios.milkdromeda.octo.runtime.LoadedMod;
@@ -63,6 +64,35 @@ public final class LoaderApiLibraries {
     private LoaderApiLibraries() {
     }
 
+    /**
+     * The Minecraft release whose loader API these mods are given.
+     *
+     * <p>The running one's, unless the game is past the release Octo bridges
+     * from and every mod of these loaders is older than it: theirs is then
+     * that release's API, taken to this game the way the mods are. NeoForge
+     * for 26.4 dropped the events a mod registers its menus, renderers, HUD
+     * layers and particles with, {@code FluidType} and some forty classes
+     * more, for registries of the game's; its 26.3 has them all. One mod
+     * written for the running game's API decides for all of them, since there
+     * can only be one.
+     */
+    public static String releaseFor(LaunchContext context, List<LoadedMod> mods) {
+        String running = context.minecraftVersion();
+
+        if (!MappingProvider.isPastBridge(running)) {
+            return running;
+        }
+
+        for (LoadedMod mod : mods) {
+            if ((mod.format() == ModFormat.NEOFORGE || mod.format() == ModFormat.FORGE)
+                    && !mod.isFromAnotherVersion()) {
+                return running;
+            }
+        }
+
+        return MappingProvider.BRIDGE;
+    }
+
     /** The API jars the mods in this launch need, fetched or found in the cache. */
     public static List<Path> resolve(LaunchContext context, List<LoadedMod> mods) {
         List<Path> out = new ArrayList<>();
@@ -73,17 +103,36 @@ public final class LoaderApiLibraries {
 
         Path cache = context.octoDir().resolve("cache").resolve("libraries");
         boolean offline = Boolean.getBoolean("octo.offline");
-        Version minecraft = Version.parse(context.minecraftVersion());
+        String release = releaseFor(context, mods);
 
         if (mods.stream().anyMatch(mod -> mod.format() == ModFormat.NEOFORGE)) {
-            neoForge(minecraft, cache, offline).ifPresent(out::add);
+            neoForge(Version.parse(release), cache, offline).ifPresent(out::add);
         }
 
         if (mods.stream().anyMatch(mod -> mod.format() == ModFormat.FORGE)) {
-            forge(context.minecraftVersion(), cache, offline).ifPresent(out::add);
+            forge(release, cache, offline).ifPresent(out::add);
         }
 
         return out;
+    }
+
+    /**
+     * The API a mod from an older release was built against.
+     *
+     * @param release the Minecraft release the mod is for
+     */
+    public static Optional<Path> builtAgainst(LaunchContext context, ModFormat format, String release) {
+        if (Boolean.getBoolean("octo.noApiLibraries") || Boolean.getBoolean("octo.noOldApi")) {
+            return Optional.empty();
+        }
+
+        Path cache = context.octoDir().resolve("cache").resolve("libraries");
+        boolean offline = Boolean.getBoolean("octo.offline");
+        Version version = Version.parse(release);
+
+        // NeoForge's first releases, for 1.20.1, were Forge's under its own name.
+        return format == ModFormat.NEOFORGE && !(version.part(0) == 1 && version.part(1) <= 20 && version.part(2) <= 1)
+                ? neoForge(version, cache, offline) : forge(release, cache, offline);
     }
 
     /** NeoForge numbers itself 26.3.0.x for 26.3, and 21.1.x for 1.21.1. */

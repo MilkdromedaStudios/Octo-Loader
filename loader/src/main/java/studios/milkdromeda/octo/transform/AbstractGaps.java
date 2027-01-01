@@ -47,6 +47,8 @@ import studios.milkdromeda.octo.util.OctoLog;
 public final class AbstractGaps implements Transformer {
     private static final OctoLog LOG = OctoLog.of(AbstractGaps.class);
     private static final String PROVIDER = "net/minecraft/core/HolderLookup$Provider";
+    private static final String ITEM = "net/minecraft/world/item/Item";
+    private static final String STACK = "net/minecraft/world/item/ItemStack";
     private static final String RECIPE = "net/minecraft/world/item/crafting/Recipe";
 
     /** Answers for particular methods, where the type's default would be wrong. */
@@ -253,7 +255,16 @@ public final class AbstractGaps implements Transformer {
         } else {
             Answer answer = ANSWERS.get(owner + "." + method);
 
-            if (answer != null) {
+            if (method.equals("furnaceIcon()L" + ITEM + ";")) {
+                // The stack a recipe showed in its toast until 1.21.2.
+                if (concrete(own, chain).contains("getToastSymbol()L" + STACK + ";")) {
+                    out.visitVarInsn(Opcodes.ALOAD, 0);
+                    out.visitMethodInsn(Opcodes.INVOKEVIRTUAL, className, "getToastSymbol", "()L" + STACK + ";", false);
+                    out.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STACK, "getItem", "()L" + ITEM + ";", false);
+                } else {
+                    out.visitFieldInsn(Opcodes.GETSTATIC, "net/minecraft/world/item/Items", "FURNACE", "L" + ITEM + ";");
+                }
+            } else if (answer != null) {
                 answer.push(out);
             } else if (returned.getDescriptor().equals("Ljava/lang/String;")) {
                 out.visitLdcInsn("");
@@ -263,6 +274,14 @@ public final class AbstractGaps implements Transformer {
                 out.visitTypeInsn(Opcodes.NEW, returned.getInternalName());
                 out.visitInsn(Opcodes.DUP);
                 out.visitMethodInsn(Opcodes.INVOKESPECIAL, returned.getInternalName(), "<init>", "()V", false);
+            } else if (arguments.length == 0 && returned.getSort() == Type.OBJECT
+                    && isGame(returned.getInternalName())) {
+                // What the class told its superclass instead, when it did.
+                out.visitVarInsn(Opcodes.ALOAD, 0);
+                out.visitLdcInsn(returned);
+                out.visitMethodInsn(Opcodes.INVOKESTATIC, "studios/milkdromeda/octo/bridge/LeftOver", "of",
+                        "(Ljava/lang/Object;Ljava/lang/Class;)Ljava/lang/Object;", false);
+                out.visitTypeInsn(Opcodes.CHECKCAST, returned.getInternalName());
             } else {
                 Nothing.push(out, returned);
             }

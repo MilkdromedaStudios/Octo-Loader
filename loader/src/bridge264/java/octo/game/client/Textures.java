@@ -1,0 +1,108 @@
+package octo.game.client;
+
+import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
+import net.minecraft.client.renderer.texture.ReloadableTexture;
+import net.minecraft.client.renderer.texture.TextureContents;
+import net.minecraft.client.renderer.texture.TextureHandle;
+import net.minecraft.client.renderer.texture.TextureManager;
+import net.minecraft.client.renderer.texture.TextureProvider;
+import net.minecraft.client.renderer.texture.TextureResources;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.resources.ResourceManager;
+import studios.milkdromeda.octo.transform.bridge.Asks;
+import studios.milkdromeda.octo.transform.bridge.Converts;
+import studios.milkdromeda.octo.transform.bridge.Instead;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/** The textures mods keep themselves, among those the game makes from its packs. */
+public final class Textures {
+    private static final Map<Identifier, AbstractTexture> ADDED = new ConcurrentHashMap<>();
+
+    private Textures() {
+    }
+
+    @Instead("net/minecraft/client/renderer/texture/TextureManager.register")
+    public static void register(TextureManager textures, Identifier id, AbstractTexture texture) {
+        if (texture instanceof ReloadableTexture reloadable) {
+            registerAndLoad(textures, id, reloadable);
+            return;
+        }
+
+        // One named again takes the place of the other, which nothing draws with any more.
+        textures.registerProvider(id, new ExternalTextureProvider(texture, (name, directory) -> {
+        }));
+        AbstractTexture before = ADDED.put(id, texture);
+
+        if (before != null && before != texture) {
+            before.close();
+        }
+    }
+
+    @Instead("net/minecraft/client/renderer/texture/TextureManager.registerAndLoad")
+    public static void registerAndLoad(TextureManager textures, Identifier id, ReloadableTexture texture) {
+        textures.registerProvider(id, new Read(texture));
+    }
+
+    @Asks("net/minecraft/client/renderer/texture/TextureManager.release(Lnet/minecraft/resources/Identifier;)V")
+    public static Object released(TextureManager textures, Identifier id) {
+        AbstractTexture texture = ADDED.remove(id);
+
+        if (texture != null) {
+            texture.close();
+        }
+
+        return null;
+    }
+
+    @Converts
+    public static AbstractTexture texture(TextureHandle handle) {
+        return handle instanceof AbstractTexture texture ? texture : handle == null ? null : new Shown(handle);
+    }
+
+    /** One of the game's own, for a mod that asks for it. */
+    private static final class Shown extends AbstractTexture {
+        Shown(TextureHandle handle) {
+            this.textureView = handle.textureView();
+            this.texture = handle instanceof TextureResources resources ? resources.texture()
+                    : textureView.texture();
+            this.sampler = handle.sampler();
+        }
+
+        @Override
+        public void close() {
+            // The game closes it.
+        }
+    }
+
+    private record Read(ReloadableTexture texture) implements TextureProvider<TextureContents, TextureHandle> {
+        @Override
+        public TextureContents prepareState(ResourceManager resources, Identifier id) throws IOException {
+            return texture.loadContents(resources);
+        }
+
+        @Override
+        public TextureContents missingState() {
+            return TextureContents.createMissing();
+        }
+
+        @Override
+        public TextureHandle createTexture(TextureContents contents, Identifier id) {
+            texture.apply(contents);
+            return texture;
+        }
+
+        @Override
+        public void dumpContents(Identifier id, Path directory, TextureHandle handle) {
+        }
+
+        @Override
+        public void releaseTexture(TextureHandle handle) {
+            texture.close();
+        }
+    }
+}

@@ -92,6 +92,11 @@ public final class ForgeBuses {
         return COMMON_FORGE;
     }
 
+    /** A bus of a mod's own, which nothing but the mod posts on. */
+    public static OctoForgeEventBus ownForgeBus() {
+        return new OctoForgeEventBus("a mod's own bus");
+    }
+
     public static OctoNeoEventBus commonNeoBus() {
         return COMMON_NEO;
     }
@@ -115,17 +120,51 @@ public final class ForgeBuses {
             bus.postAny(event);
         }
 
-        try {
-            java.lang.reflect.Field field = event.getClass().getField("BUS");
+        postToOwnBus(event);
+    }
 
-            if (field.get(null) instanceof net.minecraftforge.eventbus.api.bus.EventBus<?> bus
-                    && event instanceof net.minecraftforge.eventbus.internal.Event forge && bus.hasListeners()) {
-                postTo(bus, forge);
-            }
-        } catch (NoSuchFieldException | IllegalAccessException | RuntimeException e) {
-            // Not an EventBus 7 event; the mod buses above are all it has.
+    /**
+     * Whether a Forge mod listens for an event: on the game bus, or on the
+     * event's own where it has one, as Forge's have since 1.21.6.
+     */
+    static boolean forgeWants(Class<?> eventType) {
+        if (commonForgeBus().wants(eventType)) {
+            return true;
+        }
+
+        net.minecraftforge.eventbus.api.bus.EventBus<?> own = OWN_BUS.get(eventType).orElse(null);
+        return own != null && own.hasListeners();
+    }
+
+    /** Posts one of Forge's game events wherever its listeners are. */
+    static void postForge(Object event) {
+        commonForgeBus().postAny(event);
+        postToOwnBus(event);
+    }
+
+    private static void postToOwnBus(Object event) {
+        net.minecraftforge.eventbus.api.bus.EventBus<?> own = OWN_BUS.get(event.getClass()).orElse(null);
+
+        if (own != null && own.hasListeners() && event instanceof net.minecraftforge.eventbus.internal.Event forge) {
+            postTo(own, forge);
         }
     }
+
+    /** The bus an EventBus 7 event class keeps in a field of its own. */
+    private static final ClassValue<java.util.Optional<net.minecraftforge.eventbus.api.bus.EventBus<?>>> OWN_BUS =
+            new ClassValue<>() {
+                @Override
+                protected java.util.Optional<net.minecraftforge.eventbus.api.bus.EventBus<?>> computeValue(
+                        Class<?> type) {
+                    try {
+                        return type.getField("BUS").get(null)
+                                instanceof net.minecraftforge.eventbus.api.bus.EventBus<?> bus
+                                        ? java.util.Optional.of(bus) : java.util.Optional.empty();
+                    } catch (NoSuchFieldException | IllegalAccessException | RuntimeException | LinkageError e) {
+                        return java.util.Optional.empty();
+                    }
+                }
+            };
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void postTo(net.minecraftforge.eventbus.api.bus.EventBus bus,

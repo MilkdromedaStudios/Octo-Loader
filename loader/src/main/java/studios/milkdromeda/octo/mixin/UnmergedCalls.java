@@ -240,6 +240,81 @@ public final class UnmergedCalls {
         method.maxLocals = slot;
     }
 
+    private static final Map<String, java.lang.reflect.Field> FIELDS = new ConcurrentHashMap<>();
+
+    /** An accessor made an ordinary method that reaches a field of a class its target extends. */
+    static void retireToField(MethodNode method, org.objectweb.asm.tree.AnnotationNode accessor, String owner,
+            String name) {
+        if (method.visibleAnnotations != null) {
+            method.visibleAnnotations.remove(accessor);
+        }
+
+        if (method.invisibleAnnotations != null) {
+            method.invisibleAnnotations.remove(accessor);
+        }
+
+        boolean isStatic = (method.access & Opcodes.ACC_STATIC) != 0;
+        Type returned = Type.getReturnType(method.desc);
+        Type[] arguments = Type.getArgumentTypes(method.desc);
+        InsnList body = new InsnList();
+        body.add(isStatic ? new InsnNode(Opcodes.ACONST_NULL)
+                : new org.objectweb.asm.tree.VarInsnNode(Opcodes.ALOAD, 0));
+        body.add(new LdcInsnNode(owner));
+        body.add(new LdcInsnNode(name));
+
+        if (returned.getSort() == Type.VOID) {
+            body.add(new org.objectweb.asm.tree.VarInsnNode(arguments[0].getOpcode(Opcodes.ILOAD), isStatic ? 0 : 1));
+            box(body, arguments[0]);
+            body.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "studios/milkdromeda/octo/mixin/UnmergedCalls", "write",
+                    "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;)V", false));
+            body.add(new InsnNode(Opcodes.RETURN));
+        } else {
+            body.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "studios/milkdromeda/octo/mixin/UnmergedCalls", "read",
+                    "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", false));
+            unbox(body, returned);
+            body.add(new InsnNode(returned.getOpcode(Opcodes.IRETURN)));
+        }
+
+        method.access = (method.access & ~Opcodes.ACC_ABSTRACT) | Opcodes.ACC_SYNTHETIC;
+        method.instructions = body;
+        method.tryCatchBlocks.clear();
+        method.localVariables = null;
+        method.maxStack = 6;
+        method.maxLocals = (Type.getArgumentsAndReturnSizes(method.desc) >> 2) - (isStatic ? 1 : 0);
+    }
+
+    private static java.lang.reflect.Field field(Object of, String owner, String name)
+            throws ReflectiveOperationException {
+        java.lang.reflect.Field known = FIELDS.get(owner + "." + name);
+
+        if (known == null) {
+            ClassLoader loader = of == null ? Thread.currentThread().getContextClassLoader()
+                    : of.getClass().getClassLoader();
+            known = Class.forName(owner.replace('/', '.'), true, loader).getDeclaredField(name);
+            known.setAccessible(true);
+            FIELDS.put(owner + "." + name, known);
+        }
+
+        return known;
+    }
+
+    /** Called from an accessor whose field is further up than mixin looks. */
+    public static Object read(Object of, String owner, String name) {
+        try {
+            return field(of, owner, name).get(of);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(owner + "." + name, e);
+        }
+    }
+
+    public static void write(Object of, String owner, String name, Object value) {
+        try {
+            field(of, owner, name).set(of, value);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(owner + "." + name, e);
+        }
+    }
+
     private static void box(InsnList body, Type type) {
         String boxed = switch (type.getSort()) {
             case Type.BOOLEAN -> "java/lang/Boolean";

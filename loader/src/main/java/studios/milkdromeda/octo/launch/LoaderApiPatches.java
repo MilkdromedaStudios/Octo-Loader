@@ -24,6 +24,7 @@ import com.google.gson.JsonParser;
 import studios.milkdromeda.octo.access.AccessRules;
 import studios.milkdromeda.octo.access.AccessTransformerReader;
 import studios.milkdromeda.octo.access.InjectedInterface;
+import studios.milkdromeda.octo.compat.mapping.MappingSet;
 import studios.milkdromeda.octo.transform.TransformContext;
 import studios.milkdromeda.octo.transform.Transformer;
 import studios.milkdromeda.octo.util.OctoLog;
@@ -85,6 +86,14 @@ public final class LoaderApiPatches {
 
     /** Reads what each API jar publishes about the game it expects. */
     public static LoaderApiPatches read(List<Path> jars) {
+        return read(jars, MappingSet.EMPTY);
+    }
+
+    /**
+     * @param since what was renamed in the game since the release the jars are for,
+     *              when that is not the running one
+     */
+    public static LoaderApiPatches read(List<Path> jars, MappingSet since) {
         if (jars.isEmpty()) {
             return NONE;
         }
@@ -96,14 +105,15 @@ public final class LoaderApiPatches {
         for (Path jar : jars) {
             try (ZipFile zip = new ZipFile(jar.toFile())) {
                 String origin = jar.getFileName().toString();
-                access.merge(injectedInterfaces(zip, origin));
+                access.merge(injectedInterfaces(zip, origin, since));
                 Metadata metadata = metadata(zip);
 
                 for (String file : metadata.accessTransformers()) {
                     byte[] bytes = read(zip, file);
 
                     if (bytes != null) {
-                        access.merge(AccessTransformerReader.read(bytes, origin + "!" + file));
+                        access.merge(AccessTransformerReader.read(new String(bytes, StandardCharsets.UTF_8),
+                                origin + "!" + file, since));
                     }
                 }
 
@@ -152,7 +162,7 @@ public final class LoaderApiPatches {
      * {@code IHolderExtension<T>} — where a class signature wants
      * {@code IHolderExtension<TT;>}.
      */
-    private static AccessRules injectedInterfaces(ZipFile zip, String origin) {
+    private static AccessRules injectedInterfaces(ZipFile zip, String origin, MappingSet since) {
         byte[] bytes = read(zip, "META-INF/injected-interfaces.json");
 
         if (bytes == null) {
@@ -165,7 +175,8 @@ public final class LoaderApiPatches {
         for (Map.Entry<String, JsonElement> entry : root.entrySet()) {
             for (JsonElement declared : entry.getValue().getAsJsonArray()) {
                 try {
-                    rules.injectInterface(entry.getKey(), InjectedInterface.parse(signatureForm(declared.getAsString())));
+                    rules.injectInterface(since.mapClass(entry.getKey()),
+                            InjectedInterface.parse(signatureForm(declared.getAsString())));
                 } catch (IllegalArgumentException e) {
                     LOG.debug("{}: skipping injected interface {}: {}", origin, declared, e.getMessage());
                 }

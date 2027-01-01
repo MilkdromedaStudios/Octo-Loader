@@ -61,6 +61,12 @@ public final class AnnotatedClasses {
         return allows(declared);
     }
 
+    /** Whether a class is marked for some side in particular. */
+    public static boolean namesSide(LoadedMod mod, String className, Set<String> descriptors) {
+        ScannedAnnotation annotation = find(mod, className, descriptors);
+        return annotation != null && annotation.values().get("dist") instanceof List<?> sides && !sides.isEmpty();
+    }
+
     private static boolean allows(Object declared) {
         if (!(declared instanceof List<?> sides) || sides.isEmpty()) {
             return true;

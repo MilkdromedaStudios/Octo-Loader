@@ -29,6 +29,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import studios.milkdromeda.octo.compat.Era.MappingNamespace;
+import studios.milkdromeda.octo.mod.version.Version;
 import studios.milkdromeda.octo.util.OctoLog;
 
 /**
@@ -63,6 +64,15 @@ public final class MappingProvider {
      * obfuscated one, whose Mojang names 26.x inherited.
      */
     public static final String LATEST_INTERMEDIARY = System.getProperty("octo.mappingsTarget", "1.21.11");
+
+    /**
+     * The year release Octo's own bridges, shims and tables are written
+     * against. A mod is translated into this release's names whatever newer
+     * release is running, and then taken the rest of the way by comparing the
+     * two jars ({@link #sinceBridge}): each new release costs the difference
+     * from the last one, and none of what already worked is redone.
+     */
+    public static final String BRIDGE = "26.3";
 
     private static final String MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
     private static final String INTERMEDIARY = "https://maven.fabricmc.net/net/fabricmc/intermediary/%1$s/"
@@ -231,6 +241,71 @@ public final class MappingProvider {
                         "mojang " + release + "->" + gameVersion);
                 LOG.info("found {} member rename(s) between Minecraft {} and {} in {} ms", renames.size(),
                         release, gameVersion, (System.nanoTime() - started) / 1_000_000);
+                write(file, renames);
+                return Optional.of(renames);
+            } catch (IOException | RuntimeException e) {
+                LOG.warn("could not compare Minecraft {} with {}: {}", release, gameVersion, e.toString());
+                return Optional.empty();
+            }
+        });
+    }
+
+    /** Whether {@code gameVersion} is a release newer than the one Octo's bridges are written against. */
+    public static boolean isPastBridge(String gameVersion) {
+        return isYearRelease(gameVersion) && Version.parse(gameVersion).compareTo(Version.parse(BRIDGE)) > 0;
+    }
+
+    static boolean isYearRelease(String version) {
+        return version != null && version.matches("\\d{2,}\\.\\d.*");
+    }
+
+    /**
+     * What changed name between {@link #BRIDGE} and the game running now:
+     * classes that moved and members that were renamed.
+     *
+     * @return the renames, or empty when the game is no newer than that or its
+     *         jar could not be had
+     */
+    public Optional<MappingSet> sinceBridge(List<Path> gameJars, String gameVersion, String side) {
+        return yearToGame(BRIDGE, gameJars, gameVersion, side);
+    }
+
+    /**
+     * The same from any year release, for a mod built for one: these ship the
+     * names they were written in, so the two jars are all it takes.
+     */
+    public Optional<MappingSet> yearToGame(String release, List<Path> gameJars, String gameVersion, String side) {
+        if (gameJars.isEmpty() || !isYearRelease(release) || !isYearRelease(gameVersion)
+                || Version.parse(gameVersion).compareTo(Version.parse(release)) <= 0) {
+            return Optional.empty();
+        }
+
+        String key = "year-" + release + "-to-" + gameVersion + "-" + side + "-v1";
+        return composed.computeIfAbsent(key, ignored -> {
+            Path file = cache.resolve(key + ".octomap");
+
+            if (Files.isRegularFile(file)) {
+                try {
+                    return Optional.of(read(file, key));
+                } catch (IOException | RuntimeException e) {
+                    LOG.warn("cached renames {} are unreadable and will be worked out again: {}", file, e.toString());
+                }
+            }
+
+            Optional<Path> oldJar = clientJar(release);
+
+            if (oldJar.isEmpty()) {
+                LOG.warn("Minecraft {} could not be had, so what {} renamed since is not known", release, gameVersion);
+                return Optional.empty();
+            }
+
+            try {
+                long started = System.nanoTime();
+                MappingSet renames = VersionDiff.hop(VersionDiff.readNamed(List.of(oldJar.get())),
+                        VersionDiff.readNamed(gameJars), release + "->" + gameVersion);
+                LOG.info("found {} moved class(es) and {} member rename(s) between Minecraft {} and {} in {} ms",
+                        renames.classes().size(), renames.size() - renames.classes().size(), release, gameVersion,
+                        (System.nanoTime() - started) / 1_000_000);
                 write(file, renames);
                 return Optional.of(renames);
             } catch (IOException | RuntimeException e) {
