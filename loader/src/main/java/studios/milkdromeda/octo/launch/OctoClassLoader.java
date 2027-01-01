@@ -188,6 +188,43 @@ public final class OctoClassLoader extends URLClassLoader implements Probes.Stan
         return Collections.enumeration(urls);
     }
 
+    /**
+     * Attaches some of a library's classes, as part of the mod it is for.
+     *
+     * @param part  what to call them, since the rest of the jar may go elsewhere on the path
+     * @param names which of the jar's files they are
+     */
+    public void addPart(Path jar, LoadedMod owner, String part, java.util.function.Predicate<String> names) {
+        Path path = jar.toAbsolutePath().normalize();
+
+        try {
+            ClassPathIndex.Source source = index.add(path, path.toUri().toURL(), "#" + part, names);
+
+            if (source != null) {
+                modsBySource.put(source, owner);
+            }
+
+            pathChanged();
+            LOG.debug("added the {} of {} to the class path", part, path.getFileName());
+        } catch (IOException e) {
+            LOG.error("could not add the {} of {} to the class path: {}", part, path, e.toString());
+        }
+    }
+
+    /** Whether a class of this name is among Octo's own, which the loader itself runs on. */
+    public boolean runsOn(String internalName) {
+        ClassLoader parent = getParent();
+        return parent != null && parent.getResource(internalName + ".class") != null;
+    }
+
+    /** Whether Octo carries a class of this name itself, among its own classes or the ones it provides. */
+    public boolean carries(String internalName) {
+        ClassLoader parent = getParent();
+        return parent != null && (runsOn(internalName)
+                || parent.getResource(PROVIDED + internalName + ".bin") != null
+                || parent.getResource(PROVIDED_SINCE + internalName + ".bin") != null);
+    }
+
     /** Attaches a mod's jar and the pipeline its classes must pass through. */
     public void addMod(LoadedMod mod, TransformPipeline pipeline) {
         Path path = mod.effectivePath().toAbsolutePath().normalize();

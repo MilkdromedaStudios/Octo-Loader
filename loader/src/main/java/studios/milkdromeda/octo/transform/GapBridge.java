@@ -194,7 +194,8 @@ public final class GapBridge {
                 return constructor.newInstance(fill(constructor.getParameterTypes(), arguments));
             } catch (Throwable e) {
                 Failures.rethrowIfFatal(e);
-                LOG.debug("{} would not construct through {}: {}", type.getName(), constructor, e.toString());
+                LOG.debug("{} would not construct through {}: {}", type.getName(), constructor,
+                        Failures.unwrap(e).toString());
             }
         }
 

@@ -347,7 +347,10 @@ public final class OctoLauncher {
         // NeoForge and Forge mods link against the game-side half of their
         // loader, which ships with the loader rather than as a mod.
         apiLibraries = LoaderApiLibraries.resolve(context, mods);
+        OlderApis older = apiLibraries.isEmpty() ? OlderApis.NONE : OlderApis.forMods(context, mods, rebuilder);
+        older.attachFirst(classLoader);
         apiLibraries.forEach(classLoader::addLibrary);
+        older.attachRest(classLoader);
 
         // Past the release Octo bridges from, everything carried for older
         // mods is taken on from it, and the loader API they get with it.
@@ -373,16 +376,27 @@ public final class OctoLauncher {
             classLoader.addGlobalTransformer(new EagerHolderBinding());
         }
 
-        if (apiLibraries.stream().anyMatch(jar -> jar.getFileName().toString().startsWith("neoforge-"))) {
-            readEnumExtensions(mods);
-            classLoader.addGlobalTransformer(new ExtensibleEnums());
-            // The game events NeoForge's patches fire: ticks, server life,
+        // Forge's views of the game's registries, which its patches keep in step.
+        if (apiLibraries.stream().anyMatch(jar -> jar.getFileName().toString().startsWith("forge-"))) {
+            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.ForgeRegistriesHook());
+            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.OldForgeNetworkHook());
+            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.AttachedCapabilitiesHook());
+        }
+
+        if (!apiLibraries.isEmpty()) {
+            studios.milkdromeda.octo.bridge.forge.GameEvents.in(classLoader);
+            // The game events the loaders' patches fire: ticks, server life,
             // commands, levels and players.
             classLoader.addGlobalTransformer(new GameEventHooks());
             // And their packets, written, read and handled.
             classLoader.addGlobalTransformer(new PayloadHooks());
             // And the mod data every entity carries.
             classLoader.addGlobalTransformer(new EntityPersistentData());
+        }
+
+        if (apiLibraries.stream().anyMatch(jar -> jar.getFileName().toString().startsWith("neoforge-"))) {
+            readEnumExtensions(mods);
+            classLoader.addGlobalTransformer(new ExtensibleEnums());
             // And the capability listeners its level keeps.
             classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.ServerLevelCapabilities());
 
@@ -502,6 +516,10 @@ public final class OctoLauncher {
             // registers on the way: a Forge mod's content is in the game.
             if (studios.milkdromeda.octo.bridge.forge.ForgeRegistration.hasWork()) {
                 studios.milkdromeda.octo.bridge.forge.ForgeRegistration.run(classLoader);
+            }
+
+            if (!apiLibraries.isEmpty()) {
+                studios.milkdromeda.octo.bridge.forge.AttachedCapabilities.register();
             }
 
             for (Lifecycle phase : Lifecycle.values()) {
@@ -1019,7 +1037,8 @@ public final class OctoLauncher {
         }
 
         // What a bridge answers for is not left to the bypass.
-        List<Transformer> beforeGaps = release == null ? List.of() : List.of(ReleaseCalls.early(shape, gameBridges));
+        List<Transformer> beforeGaps = release == null ? List.of() : List.of(
+                ReleaseSupers.early(shape, gameBridges), ReleaseCalls.early(shape, gameBridges));
         beforeGaps.forEach(classLoader::addGlobalTransformer);
         classLoader.addGlobalTransformer(gameGaps);
 

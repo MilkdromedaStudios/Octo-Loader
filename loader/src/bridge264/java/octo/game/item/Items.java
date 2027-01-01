@@ -91,4 +91,14 @@ public final class Items {
         return BuiltInRegistries.ITEM.get(Identifier.parse(id)).<Holder<Item>>map(item -> item).orElseThrow(
                 () -> new JsonSyntaxException("Expected " + name + " to be an item, was unknown string '" + id + "'"));
     }
+
+    /** What Octo gives a tool material made of an older tier, which a tool is repaired with: no such tag is there. */
+    private static final net.minecraft.resources.Identifier NOTHING =
+            net.minecraft.resources.Identifier.fromNamespaceAndPath("octoloader", "repairs_nothing");
+
+    @studios.milkdromeda.octo.transform.bridge.Asks("net/minecraft/world/item/Item$Properties.repairable("
+            + "Lnet/minecraft/tags/TagKey;)Lnet/minecraft/world/item/Item$Properties;")
+    public static Item.Properties repairable(Item.Properties properties, net.minecraft.tags.TagKey<Item> with) {
+        return with.location().equals(NOTHING) ? properties : null;
+    }
 }

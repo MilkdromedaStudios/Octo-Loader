@@ -85,4 +85,28 @@ public final class Entities {
             entity.checkFallDamage(((Entity) (Object) entity).getDeltaMovement().y, onGround, state, pos);
         }
     }
+
+    /** Entities drawn whether or not their box is in view: what {@code noCulling} said on each until 1.21.2. */
+    private static final java.util.Set<Entity> ALWAYS_DRAWN = java.util.Collections.synchronizedSet(
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
+
+    @Instead(value = "net/minecraft/world/entity/Entity.noCulling", kind = Instead.Kind.WRITE)
+    public static void alwaysDrawn(Entity entity, boolean always) {
+        if (always) {
+            ALWAYS_DRAWN.add(entity);
+        } else {
+            ALWAYS_DRAWN.remove(entity);
+        }
+    }
+
+    @Instead(value = "net/minecraft/world/entity/Entity.noCulling", kind = Instead.Kind.READ)
+    public static boolean alwaysDrawn(Entity entity) {
+        return ALWAYS_DRAWN.contains(entity);
+    }
+
+    @studios.milkdromeda.octo.transform.bridge.Asks("net/minecraft/client/renderer/entity/EntityRenderer"
+            + ".affectedByCulling(Lnet/minecraft/world/entity/Entity;)Z")
+    public static Boolean culled(Object renderer, Entity entity) {
+        return alwaysDrawn(entity) ? false : null;
+    }
 }

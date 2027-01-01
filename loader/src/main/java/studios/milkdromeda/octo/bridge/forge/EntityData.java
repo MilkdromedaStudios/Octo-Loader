@@ -21,6 +21,10 @@ public final class EntityData {
 
     /** {@code output.store("NeoForgeData", CompoundTag.CODEC, tag)}, when there is anything in it. */
     public static void save(Object tag, Object output) {
+        save(KEY, tag, output);
+    }
+
+    static void save(String key, Object tag, Object output) {
         if (tag == null || output == null) {
             return;
         }
@@ -32,7 +36,7 @@ public final class EntityData {
 
             Object codec = tag.getClass().getField("CODEC").get(null);
             Method store = method(output.getClass(), "store", 3);
-            store.invoke(output, KEY, codec, tag);
+            store.invoke(output, key, codec, tag);
         } catch (Throwable e) {
             report(e);
         }
@@ -40,6 +44,10 @@ public final class EntityData {
 
     /** {@code input.read("NeoForgeData", CompoundTag.CODEC).orElse(null)}. */
     public static Object load(Object input) {
+        return load(KEY, input);
+    }
+
+    static Object load(String key, Object input) {
         if (input == null) {
             return null;
         }
@@ -49,7 +57,7 @@ public final class EntityData {
                     input.getClass().getClassLoader());
             Object codec = compound.getField("CODEC").get(null);
             Method read = method(input.getClass(), "read", 2);
-            Object found = read.invoke(input, KEY, codec);
+            Object found = read.invoke(input, key, codec);
             return found instanceof Optional<?> optional ? optional.orElse(null) : null;
         } catch (Throwable e) {
             report(e);

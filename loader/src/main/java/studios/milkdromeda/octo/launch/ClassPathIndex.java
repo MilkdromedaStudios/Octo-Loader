@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Predicate;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.zip.ZipFile;
@@ -132,8 +133,19 @@ final class ClassPathIndex {
      * @return the entry, or {@code null} when it is already there
      */
     synchronized Source add(Path entry, URL url) {
+        return add(entry, url, "", name -> true);
+    }
+
+    /**
+     * Puts an entry on the path for some of what it holds.
+     *
+     * @param part  what to call this part of it: the same jar can be added
+     *              again for others of its files, in another place on the path
+     * @param names which of its files are to be found there
+     */
+    synchronized Source add(Path entry, URL url, String part, Predicate<String> names) {
         Path path = entry.toAbsolutePath().normalize();
-        String key = path.toString();
+        String key = path + part;
 
         if (byPath.containsKey(key)) {
             return null;
@@ -158,9 +170,9 @@ final class ClassPathIndex {
             }
 
             source = new Source(sources.size(), path, url, jar);
-            list(source, jar);
+            list(source, jar, names);
 
-            if (namesMoreJars(path, jar)) {
+            if (part.isEmpty() && namesMoreJars(path, jar)) {
                 // Its manifest puts further jars on the path, which the class
                 // loader follows by itself and this index does not.
                 incomplete = true;
@@ -201,14 +213,14 @@ final class ClassPathIndex {
         return false;
     }
 
-    private void list(Source source, JarFile jar) {
+    private void list(Source source, JarFile jar, Predicate<String> names) {
         // A multi-release jar answers for its base names and for the versioned
         // paths themselves; both are what a lookup by name can find in it.
         if (jar.isMultiRelease()) {
-            jar.versionedStream().forEach(entry -> own(entry.getName(), source));
+            jar.versionedStream().map(JarEntry::getName).filter(names).forEach(name -> own(name, source));
         }
 
-        jar.stream().forEach(entry -> own(entry.getName(), source));
+        jar.stream().map(JarEntry::getName).filter(names).forEach(name -> own(name, source));
     }
 
     private void own(String name, Source source) {

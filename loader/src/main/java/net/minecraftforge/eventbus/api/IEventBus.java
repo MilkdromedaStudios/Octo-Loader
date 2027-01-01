@@ -28,5 +28,25 @@ public interface IEventBus {
     <T extends Event> void addListener(EventPriority priority, boolean receiveCancelled, Class<T> eventType,
             Consumer<T> consumer);
 
+    // And the listeners for an event about one type: capabilities attached
+    // to an entity, and not to the items and chunks that are made meanwhile.
+
+    <T extends GenericEvent<? extends F>, F> void addGenericListener(Class<F> genericType, Consumer<T> consumer);
+
+    <T extends GenericEvent<? extends F>, F> void addGenericListener(Class<F> genericType, EventPriority priority,
+            Consumer<T> consumer);
+
+    <T extends GenericEvent<? extends F>, F> void addGenericListener(Class<F> genericType, EventPriority priority,
+            boolean receiveCancelled, Consumer<T> consumer);
+
+    <T extends GenericEvent<? extends F>, F> void addGenericListener(Class<F> genericType, EventPriority priority,
+            boolean receiveCancelled, Class<T> eventType, Consumer<T> consumer);
+
     boolean post(Event event);
+
+    default void start() {
+    }
+
+    default void shutdown() {
+    }
 }

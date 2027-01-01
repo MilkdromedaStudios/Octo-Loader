@@ -116,6 +116,25 @@ public final class LoaderApiLibraries {
         return out;
     }
 
+    /**
+     * The API a mod from an older release was built against.
+     *
+     * @param release the Minecraft release the mod is for
+     */
+    public static Optional<Path> builtAgainst(LaunchContext context, ModFormat format, String release) {
+        if (Boolean.getBoolean("octo.noApiLibraries") || Boolean.getBoolean("octo.noOldApi")) {
+            return Optional.empty();
+        }
+
+        Path cache = context.octoDir().resolve("cache").resolve("libraries");
+        boolean offline = Boolean.getBoolean("octo.offline");
+        Version version = Version.parse(release);
+
+        // NeoForge's first releases, for 1.20.1, were Forge's under its own name.
+        return format == ModFormat.NEOFORGE && !(version.part(0) == 1 && version.part(1) <= 20 && version.part(2) <= 1)
+                ? neoForge(version, cache, offline) : forge(release, cache, offline);
+    }
+
     /** NeoForge numbers itself 26.3.0.x for 26.3, and 21.1.x for 1.21.1. */
     private static Optional<Path> neoForge(Version minecraft, Path cache, boolean offline) {
         String prefix = minecraft.part(0) >= 26

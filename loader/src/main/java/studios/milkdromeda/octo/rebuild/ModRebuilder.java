@@ -439,7 +439,7 @@ public final class ModRebuilder {
      * the top. Only a real release id is accepted, because it is about to be
      * looked up in Mojang's version list.
      */
-    static String builtFor(LoadedMod mod) {
+    public static String builtFor(LoadedMod mod) {
         String declared = mod.metadata().declaredMinecraftVersion().orElse(null);
         String candidate = null;
 

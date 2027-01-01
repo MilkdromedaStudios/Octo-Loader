@@ -1,5 +1,6 @@
 package studios.milkdromeda.octo.bridge.forge;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.List;
@@ -16,10 +17,17 @@ public final class Registries {
 
     /**
      * The vanilla registries whose entries make their own holders as they are
-     * constructed: a block, an item, a fluid, an entity type or a game event
-     * created after a freeze needs the map for those back.
+     * constructed, in one release or another: a block created after a freeze
+     * needs the map for those back. Which do changes: a game event did until
+     * 1.20.5, and a block entity type has since 26.1, so the class is asked.
      */
-    private static final Set<String> INTRUSIVE = Set.of("block", "item", "fluid", "entity_type", "game_event");
+    private static final Map<String, String> INTRUSIVE = Map.of(
+            "block", "net.minecraft.world.level.block.Block",
+            "item", "net.minecraft.world.item.Item",
+            "fluid", "net.minecraft.world.level.material.Fluid",
+            "entity_type", "net.minecraft.world.entity.EntityType",
+            "game_event", "net.minecraft.world.level.gameevent.GameEvent",
+            "block_entity_type", "net.minecraft.world.level.block.entity.BlockEntityType");
 
     /** Every registry built to give intrusive holders, vanilla's or a mod's. */
     private static final Set<Object> BUILT_INTRUSIVE = Collections.synchronizedSet(
@@ -61,11 +69,24 @@ public final class Registries {
             Object id = key.getClass().getMethod("identifier").invoke(key);
             String namespace = (String) id.getClass().getMethod("getNamespace").invoke(id);
             String path = (String) id.getClass().getMethod("getPath").invoke(id);
-            return namespace.equals("minecraft") && INTRUSIVE.contains(path);
+            return namespace.equals("minecraft") && INTRUSIVE.containsKey(path)
+                    && makesItsHolder(Class.forName(INTRUSIVE.get(path), false, registry.getClass().getClassLoader()));
         } catch (Throwable e) {
             Failures.rethrowIfFatal(e);
             return false;
         }
+    }
+
+    /** Whether each of a class's objects carries the holder it made of itself. */
+    static boolean makesItsHolder(Class<?> type) {
+        for (Field field : type.getDeclaredFields()) {
+            if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                    && field.getType().getName().equals("net.minecraft.core.Holder$Reference")) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
