@@ -85,13 +85,17 @@ public final class NeoRegistration {
             // with the game's own table, which this hands over. Without it every
             // mod menu opened to nothing: "no screen is registered for the menu".
             step("register the mods' menu screens", () -> {
-                Class<?> screens = find(loader, "net.minecraft.client.gui.screens.MenuScreens");
-                java.lang.reflect.Field table = screens.getDeclaredField("SCREENS");
-                table.setAccessible(true);
-                Object map = table.get(null);
+                Object map = screenTable(loader);
                 net.neoforged.fml.ModLoader.postEventWrapContainerInModOrder((net.neoforged.bus.api.Event) find(loader,
                         "net.neoforged.neoforge.client.event.RegisterMenuScreensEvent")
                         .getConstructor(java.util.Map.class).newInstance(map));
+                Class<?> registry = find(loader, "octo.game.client.ClientContents");
+
+                // No table of its own since 26.4: a registry, filled through the bridge.
+                if (map instanceof CollectedScreens && registry != null) {
+                    registry.getMethod("menus", java.util.Map.class).invoke(null, map);
+                }
+
                 LOG.info("{} menu screen(s) registered", ((java.util.Map<?, ?>) map).size());
             });
 
@@ -107,6 +111,22 @@ public final class NeoRegistration {
 
         LOG.info("NeoForge registration ran: {}", summary(loader));
         return true;
+    }
+
+    /** What the event collected, where the game keeps no table to collect it in. */
+    private static final class CollectedScreens extends java.util.LinkedHashMap<Object, Object> {
+    }
+
+    /** The game's own table of menu screens, or one to be handed to its registry. */
+    private static Object screenTable(ClassLoader loader) throws ReflectiveOperationException {
+        try {
+            java.lang.reflect.Field table = find(loader, "net.minecraft.client.gui.screens.MenuScreens")
+                    .getDeclaredField("SCREENS");
+            table.setAccessible(true);
+            return table.get(null);
+        } catch (NoSuchFieldException e) {
+            return new CollectedScreens();
+        }
     }
 
     /**
@@ -194,6 +214,7 @@ public final class NeoRegistration {
 
         for (Object registry : (Iterable<?>) root) {
             try {
+                Registries.settle(registry);
                 freeze.invoke(registry);
             } catch (Throwable e) {
                 Failures.rethrowIfFatal(e);

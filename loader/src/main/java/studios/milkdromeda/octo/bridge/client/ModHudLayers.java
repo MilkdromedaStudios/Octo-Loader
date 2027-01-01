@@ -77,10 +77,29 @@ public final class ModHudLayers {
             }
         }
 
-        render = layerType.getMethod("render", Class.forName("net.minecraft.client.gui.GuiGraphicsExtractor", true,
-                loader), Class.forName("net.minecraft.client.DeltaTracker", true, loader));
+        render = renderOf(layerType, loader);
         layers = List.copyOf(out);
         return out.size();
+    }
+
+    private static Method renderOf(Class<?> layerType, ClassLoader loader) throws ReflectiveOperationException {
+        Class<?> extractor = Class.forName("net.minecraft.client.gui.GuiGraphicsExtractor", true, loader);
+
+        try {
+            return layerType.getMethod("render", extractor,
+                    Class.forName("net.minecraft.client.DeltaTracker", true, loader));
+        } catch (NoSuchMethodException e) {
+            return layerType.getMethod("render", extractor);
+        }
+    }
+
+    /** The frame's delta tracker, which the extractor itself has since 26.4. */
+    private static Object tracker(Object extractor) {
+        try {
+            return extractor.getClass().getMethod("deltaTracker").invoke(extractor);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
     }
 
     /** Called as the game's HUD finishes collecting what to draw: the mods' layers, over it. */
@@ -92,9 +111,16 @@ public final class ModHudLayers {
             return;
         }
 
+        Object tracker = deltaTracker != null ? deltaTracker : tracker(extractor);
+
         for (Object layer : drawing) {
             try {
-                draw.invoke(layer, extractor, deltaTracker);
+                if (draw.getParameterCount() == 1) {
+                    draw.invoke(layer, extractor);
+                } else {
+                    draw.invoke(layer, extractor, tracker);
+                }
+
                 flushRaised(hud);
             } catch (Throwable e) {
                 Failures.rethrowIfFatal(e);
@@ -151,7 +177,7 @@ public final class ModHudLayers {
         Method[] view = { null };
 
         InvocationHandler handler = (proxy, method, arguments) -> {
-            if (method.getName().equals("render") && arguments != null && arguments.length == 2) {
+            if (method.getName().equals("render") && arguments != null && arguments.length > 0) {
                 if (oldRender[0] == null) {
                     Class<?> graphics = Class.forName("net.minecraft.client.gui.GuiGraphics", true,
                             old.getClass().getClassLoader());
@@ -160,7 +186,8 @@ public final class ModHudLayers {
                     oldRender[0] = findRender(old.getClass(), graphics);
                 }
 
-                oldRender[0].invoke(old, view[0].invoke(null, arguments[0]), arguments[1]);
+                oldRender[0].invoke(old, view[0].invoke(null, arguments[0]),
+                        arguments.length > 1 ? arguments[1] : tracker(arguments[0]));
                 return null;
             }
 

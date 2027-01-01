@@ -26,8 +26,6 @@ tasks.withType(JavaCompile).configureEach {
     options.release = 25
 }
 
-def minecraftCache = new File(gradle.gradleUserHomeDir, "caches/octo-minecraft/${minecraftVersion}")
-
 static String sha1(File file) {
     MessageDigest digest = MessageDigest.getInstance('SHA-1')
     file.withInputStream { input ->
@@ -58,9 +56,12 @@ static void fetch(String url, File target, String expected) {
     part.renameTo(target)
 }
 
-// The game's jar and every Java library it is built against: the class path
-// the mod compiles with. Natives are left out; nothing here runs the game.
-def minecraftClasspath = providers.provider {
+// A release's own jar and every Java library it is built against: a class path
+// to compile with. Natives are left out; nothing here runs the game.
+ext.minecraftClasspathOf = { String release -> providers.provider { minecraftFiles(release) } }
+
+List<File> minecraftFiles(String minecraftVersion) {
+    File minecraftCache = new File(gradle.gradleUserHomeDir, "caches/octo-minecraft/${minecraftVersion}")
     File versionFile = new File(minecraftCache, "${minecraftVersion}.json")
 
     if (!versionFile.isFile()) {
@@ -95,7 +96,9 @@ def minecraftClasspath = providers.provider {
     return files
 }
 
-// Octo Loader compiles the old game classes it carries for 26.x against the same jars.
+// The class path the mod compiles with. Octo Loader compiles the old game
+// classes it carries for 26.x against the same jars.
+def minecraftClasspath = minecraftClasspathOf(minecraftVersion)
 ext.minecraftClasspath = minecraftClasspath
 
 // Libraries that ship inside the mod as jars of their own, unchanged

@@ -1,0 +1,287 @@
+package studios.milkdromeda.octo.transform.bridge;
+
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+import studios.milkdromeda.octo.transform.MemberIndex;
+import studios.milkdromeda.octo.transform.TransformContext;
+import studios.milkdromeda.octo.transform.Transformer;
+import studios.milkdromeda.octo.util.OctoLog;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Has the game reach the methods a mod overrides in a form the game has
+ * changed since.
+ *
+ * <p>An override whose parameters changed is not one any more: the game calls
+ * the method it has, and the mod's is never reached. Every screen and widget
+ * drew nothing on 26.4 for it. The class is given the game's form of the
+ * method, which calls the mod's.
+ */
+public final class ReleaseOverrides implements Transformer {
+    private static final OctoLog LOG = OctoLog.of(ReleaseOverrides.class);
+
+    private final MemberIndex before;
+    private final MemberIndex game;
+    private final Fit fit;
+    private final GameBridges bridges;
+    /** Packages outside any mod that are written for the bridged release too. */
+    private final List<String> covered;
+
+    /**
+     * @param before  the game as it was in the release bridged from, which is what a mod's methods were written for
+     * @param game    the game as it is
+     * @param covered packages outside any mod written for that release as well: a loader's API
+     */
+    public ReleaseOverrides(MemberIndex before, MemberIndex game, GameBridges bridges, List<String> covered) {
+        this.before = before;
+        this.game = game;
+        this.fit = new Fit(game, bridges);
+        this.bridges = bridges;
+        this.covered = List.copyOf(covered);
+    }
+
+    @Override
+    public String name() {
+        return "release-overrides";
+    }
+
+    @Override
+    public boolean handles(String className, TransformContext context) {
+        return context.mod() != null ? context.mod().isFromAnotherVersion()
+                : LibraryNames.isIn(covered, className);
+    }
+
+    private record Method(String name, String descriptor, int access) {
+    }
+
+    @Override
+    public byte[] transform(String className, byte[] bytes, TransformContext context) {
+        ClassReader reader = new ClassReader(bytes);
+
+        if (reader.getSuperName() == null) {
+            return bytes;
+        }
+
+        List<String> parents = new ArrayList<>();
+        parents.add(reader.getSuperName());
+        parents.addAll(List.of(reader.getInterfaces()));
+
+        // Most of a mod's classes extend nothing of the game's.
+        if (parents.stream().noneMatch(this::reachesGame)) {
+            return bytes;
+        }
+
+        List<Method> declared = new ArrayList<>();
+        reader.accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
+                    String[] exceptions) {
+                declared.add(new Method(name, descriptor, access));
+                return null;
+            }
+        }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+
+        Set<String> taken = new LinkedHashSet<>();
+        declared.forEach(method -> taken.add(method.name() + method.descriptor()));
+        Map<Method, Target> missed = new LinkedHashMap<>();
+
+        for (Method method : declared) {
+            if ((method.access() & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) != 0
+                    || method.name().charAt(0) == '<') {
+                continue;
+            }
+
+            Target target = target(parents, method);
+
+            if (target != null && taken.add(method.name() + target.descriptor())) {
+                missed.put(method, target);
+            }
+        }
+
+        boolean isInterface = (reader.getAccess() & Opcodes.ACC_INTERFACE) != 0;
+        Map<Method, GameBridges.OldForm> spelled = new LinkedHashMap<>();
+
+        for (Method method : isInterface ? List.<Method>of() : declared) {
+            for (GameBridges.OldForm form : bridges.oldForms(method.name())) {
+                if (form.descriptor().equals(method.descriptor())
+                        && (method.access() & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) == 0
+                        && parents.stream().anyMatch(parent -> game.isSubtype(parent, form.owner()))) {
+                    spelled.put(method, form);
+                    missed.remove(method);
+                }
+            }
+        }
+
+        if (missed.isEmpty() && spelled.isEmpty()) {
+            return bytes;
+        }
+
+        ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
+        reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
+            @Override
+            public void visit(int version, int access, String name, String signature, String superName,
+                    String[] interfaces) {
+                Set<String> all = new LinkedHashSet<>(List.of(interfaces));
+                spelled.values().forEach(form -> all.add(form.iface()));
+                super.visit(version, access, name, all.size() == interfaces.length ? signature : null, superName,
+                        all.toArray(String[]::new));
+            }
+
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
+                    String[] exceptions) {
+                boolean asked = spelled.containsKey(new Method(name, descriptor, access));
+                return super.visitMethod(asked ? access & ~Opcodes.ACC_PROTECTED | Opcodes.ACC_PUBLIC : access, name,
+                        descriptor, signature, exceptions);
+            }
+
+            @Override
+            public void visitEnd() {
+                spelled.values().forEach(form -> form.adapters().stream()
+                        .filter(adapter -> taken.add(adapter.name() + withoutReceiver(adapter.descriptor())))
+                        .forEach(adapter -> write(cv, adapter)));
+                missed.forEach((method, target) -> write(cv, className, isInterface, method, target));
+                super.visitEnd();
+            }
+        }, 0);
+        LOG.debug("{} is called through this Minecraft's form of {}", className.replace('/', '.'),
+                java.util.stream.Stream.concat(missed.keySet().stream(), spelled.keySet().stream())
+                        .map(Method::name).toList());
+        return writer.toByteArray();
+    }
+
+    private boolean reachesGame(String type) {
+        for (String at = type; at != null && !at.startsWith("java/"); ) {
+            if (Fit.isGame(at)) {
+                return true;
+            }
+
+            MemberIndex.Shape shape = game.shape(at);
+
+            if (shape == null) {
+                return false;
+            }
+
+            for (String iface : shape.interfaces()) {
+                if (reachesGame(iface)) {
+                    return true;
+                }
+            }
+
+            at = shape.superName();
+        }
+
+        return false;
+    }
+
+    /** The game's form of a method, and how its parameters make the mod's. */
+    private record Target(String descriptor, List<Fit.Piece> pieces, Fit.Conversion result) {
+    }
+
+    private Target target(List<String> parents, Method method) {
+        // A method the game has as it is, or that a class of the mod's above
+        // this one declares, is reached already.
+        String was = null;
+
+        for (String parent : parents) {
+            if (game.hasMethod(parent, method.name(), method.descriptor())) {
+                return null;
+            }
+
+            if (was == null && before.hasMethod(parent, method.name(), method.descriptor())) {
+                was = parent;
+            }
+        }
+
+        if (was == null) {
+            return null;
+        }
+
+        Target best = null;
+        int cost = Integer.MAX_VALUE;
+
+        for (String candidate : game.methodDescriptors(was, method.name())) {
+            Integer access = game.methodAccess(was, method.name(), candidate);
+
+            if (access == null || (access & (Opcodes.ACC_STATIC | Opcodes.ACC_FINAL | Opcodes.ACC_PRIVATE)) != 0
+                    || before.hasMethodBefore(was, method.name(), candidate)) {
+                continue;
+            }
+
+            Fit.Alignment alignment = fit.align(was, Type.getArgumentTypes(candidate),
+                    Type.getArgumentTypes(method.descriptor()), true);
+            Fit.Conversion result = fit.convert(Type.getReturnType(method.descriptor()),
+                    Type.getReturnType(candidate), false);
+
+            if (alignment != null && result != null && alignment.cost() < cost) {
+                best = new Target(candidate, alignment.pieces(), result);
+                cost = alignment.cost();
+            }
+        }
+
+        return best;
+    }
+
+    private static String withoutReceiver(String descriptor) {
+        return "(" + descriptor.substring(descriptor.indexOf(';') + 1);
+    }
+
+    /** The game's form of a method, done by the interface that spells the mod's. */
+    private static void write(ClassVisitor writer, GameBridges.Bridge adapter) {
+        String descriptor = withoutReceiver(adapter.descriptor());
+        MethodVisitor out = writer.visitMethod(Opcodes.ACC_PUBLIC, adapter.name(), descriptor, null, null);
+        out.visitCode();
+        out.visitVarInsn(Opcodes.ALOAD, 0);
+        int slot = 1;
+
+        for (Type argument : Type.getArgumentTypes(descriptor)) {
+            out.visitVarInsn(argument.getOpcode(Opcodes.ILOAD), slot);
+            slot += argument.getSize();
+        }
+
+        Fit.call(out, adapter);
+        out.visitInsn(Type.getReturnType(descriptor).getOpcode(Opcodes.IRETURN));
+        out.visitMaxs(0, 0);
+        out.visitEnd();
+    }
+
+    private static void write(ClassVisitor writer, String className, boolean isInterface, Method method,
+            Target target) {
+        Type[] given = Type.getArgumentTypes(target.descriptor());
+        int[] slots = new int[given.length];
+        int slot = 1;
+
+        for (int i = 0; i < given.length; i++) {
+            slots[i] = slot;
+            slot += given[i].getSize();
+        }
+
+        MethodVisitor out = writer.visitMethod((method.access()
+                & ~(Opcodes.ACC_ABSTRACT | Opcodes.ACC_FINAL | Opcodes.ACC_SYNCHRONIZED | Opcodes.ACC_NATIVE
+                        | Opcodes.ACC_BRIDGE | Opcodes.ACC_PROTECTED)) | Opcodes.ACC_PUBLIC,
+                method.name(), target.descriptor(), null, null);
+        out.visitCode();
+        out.visitVarInsn(Opcodes.ALOAD, 0);
+
+        for (Fit.Piece piece : target.pieces()) {
+            piece.write(out, i -> out.visitVarInsn(given[i].getOpcode(Opcodes.ILOAD), slots[i]));
+        }
+
+        out.visitMethodInsn(isInterface ? Opcodes.INVOKEINTERFACE : Opcodes.INVOKEVIRTUAL, className, method.name(),
+                method.descriptor(), isInterface);
+        target.result().write(out);
+        out.visitInsn(Type.getReturnType(target.descriptor()).getOpcode(Opcodes.IRETURN));
+        out.visitMaxs(0, 0);
+        out.visitEnd();
+    }
+}

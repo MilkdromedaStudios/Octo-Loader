@@ -88,6 +88,10 @@ public final class OctoForgeEventBus implements IEventBus {
         dispatcher.post(event);
     }
 
+    boolean wants(Class<?> eventType) {
+        return dispatcher.wants(eventType);
+    }
+
     public int listenerCount() {
         return dispatcher.size();
     }

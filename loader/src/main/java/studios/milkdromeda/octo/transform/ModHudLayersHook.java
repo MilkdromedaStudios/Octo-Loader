@@ -15,6 +15,8 @@ public final class ModHudLayersHook implements Transformer {
     static final String HUD = "net/minecraft/client/gui/Hud";
     private static final String EXTRACT = "(Lnet/minecraft/client/gui/GuiGraphicsExtractor;"
             + "Lnet/minecraft/client/DeltaTracker;)V";
+    /** Since 26.4, where the extractor has the tracker. */
+    private static final String EXTRACT_ALONE = "(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V";
     private static final String BRIDGE = "studios/milkdromeda/octo/bridge/client/ModHudLayers";
 
     @Override
@@ -39,7 +41,7 @@ public final class ModHudLayersHook implements Transformer {
                     String[] exceptions) {
                 MethodVisitor delegate = super.visitMethod(access, name, descriptor, signature, exceptions);
 
-                if (!name.equals("extractRenderState") || !descriptor.equals(EXTRACT)
+                if (!name.equals("extractRenderState") || !(descriptor.equals(EXTRACT) || descriptor.equals(EXTRACT_ALONE))
                         || (access & Opcodes.ACC_STATIC) != 0) {
                     return delegate;
                 }
@@ -53,7 +55,13 @@ public final class ModHudLayersHook implements Transformer {
                             // frames stay as the game wrote them.
                             super.visitVarInsn(Opcodes.ALOAD, 0);
                             super.visitVarInsn(Opcodes.ALOAD, 1);
-                            super.visitVarInsn(Opcodes.ALOAD, 2);
+
+                            if (descriptor.equals(EXTRACT)) {
+                                super.visitVarInsn(Opcodes.ALOAD, 2);
+                            } else {
+                                super.visitInsn(Opcodes.ACONST_NULL);
+                            }
+
                             super.visitMethodInsn(Opcodes.INVOKESTATIC, BRIDGE, "extract",
                                     "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", false);
                         }

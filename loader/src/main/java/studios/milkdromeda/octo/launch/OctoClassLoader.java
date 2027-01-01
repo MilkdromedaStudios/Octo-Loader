@@ -32,6 +32,7 @@ import studios.milkdromeda.octo.transform.Probes;
 import studios.milkdromeda.octo.transform.TransformContext;
 import studios.milkdromeda.octo.transform.TransformPipeline;
 import studios.milkdromeda.octo.transform.Transformer;
+import studios.milkdromeda.octo.transform.bridge.BridgeRelease;
 import studios.milkdromeda.octo.transform.Weaver;
 import studios.milkdromeda.octo.util.Failures;
 import studios.milkdromeda.octo.util.OctoLog;
@@ -993,7 +994,8 @@ public final class OctoClassLoader extends URLClassLoader implements Probes.Stan
         if (!exists) {
             ClassLoader parent = getParent();
             exists = parent != null && (parent.getResource(internalName + ".class") != null
-                    || parent.getResource(PROVIDED + internalName + ".bin") != null);
+                    || parent.getResource(PROVIDED + internalName + ".bin") != null
+                    || bridgeRelease != null && parent.getResource(PROVIDED_SINCE + internalName + ".bin") != null);
         }
 
         existence.put(internalName, exists);
@@ -1003,15 +1005,89 @@ public final class OctoClassLoader extends URLClassLoader implements Probes.Stan
     /** Where Octo's jar carries the loader API it provides, as resources so only this loader defines them. */
     private static final String PROVIDED = "octo/provided/";
 
+    /** And where what only a game past the bridged release needs is. */
+    private static final String PROVIDED_SINCE = "octo/provided-26.4/";
+
+    /** The bridged release, on a game past it. */
+    private BridgeRelease bridgeRelease;
+
+    /** Takes a provided class from that release's shape to the game's. */
+    private volatile Transformer providedRepair;
+
+    /** The provided classes as they are defined, which a shape read and the load both ask for. */
+    private final Map<String, byte[]> providedReady = new ConcurrentHashMap<>();
+
+    /**
+     * Has what Octo provides answer a game past the release it is written for.
+     *
+     * @param release what is provided for 26.x is written in its names
+     * @param repair  takes a class written against its shape to the game's
+     * @return the names of the classes provided for such a game alone
+     */
+    public List<String> installBridge(BridgeRelease release, Transformer repair) {
+        this.bridgeRelease = release;
+        this.providedRepair = repair;
+        providedReady.clear();
+        existence.clear();
+        ClassLoader parent = getParent();
+
+        try (InputStream in = parent == null ? null : parent.getResourceAsStream(PROVIDED_SINCE + "index.txt")) {
+            return in == null ? List.of()
+                    : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).lines().toList();
+        } catch (IOException e) {
+            return List.of();
+        }
+    }
+
     /** The class file of a provided class, or {@code null} when Octo provides no class of this name. */
-    private byte[] providedBytes(String internalName) {
+    public byte[] providedBytes(String internalName) {
+        BridgeRelease release = bridgeRelease;
+
+        if (release == null) {
+            return providedResource(PROVIDED, internalName);
+        }
+
+        byte[] ready = providedReady.get(internalName);
+
+        if (ready != null) {
+            return ready;
+        }
+
+        byte[] bytes = providedResource(PROVIDED_SINCE, internalName);
+
+        if (bytes == null) {
+            bytes = providedResource(PROVIDED, release.nameThen(internalName));
+            Transformer repair = providedRepair;
+
+            if (bytes == null) {
+                return null;
+            }
+
+            bytes = release.renamed(bytes);
+
+            // Read for its shape alone, it is read as it is: what the repair
+            // changes is the calls it makes.
+            if (MemberIndex.isReading()) {
+                return bytes;
+            }
+
+            if (repair != null) {
+                bytes = repair.transform(internalName, bytes, TransformContext.of(null, this::classExists));
+            }
+        }
+
+        providedReady.put(internalName, bytes);
+        return bytes;
+    }
+
+    private byte[] providedResource(String root, String internalName) {
         ClassLoader parent = getParent();
 
         if (parent == null) {
             return null;
         }
 
-        try (InputStream in = parent.getResourceAsStream(PROVIDED + internalName + ".bin")) {
+        try (InputStream in = parent.getResourceAsStream(root + internalName + ".bin")) {
             return in == null ? null : in.readAllBytes();
         } catch (IOException e) {
             return null;

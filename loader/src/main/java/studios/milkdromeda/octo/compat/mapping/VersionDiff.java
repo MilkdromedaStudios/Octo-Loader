@@ -89,6 +89,168 @@ public final class VersionDiff {
         return builder.build();
     }
 
+    /**
+     * Everything that changed name between two releases that both ship their
+     * own names: the classes that moved to another package, and the members
+     * renamed on any class, moved or not.
+     *
+     * <p>Year releases move classes as readily as they rename fields — 26.4
+     * took {@code VertexFormat} and {@code RenderPipeline} back to the packages
+     * they had before 26.3, and {@code CryptException} into one of its own.
+     *
+     * @return the renames, every one of them keyed in the older release's names
+     */
+    static MappingSet hop(Map<String, Shape> old, Map<String, Shape> current, String name) {
+        Map<String, String> moves = moves(old, current);
+        org.objectweb.asm.commons.Remapper moved = new org.objectweb.asm.commons.SimpleRemapper(moves);
+        MappingSet.Builder builder = MappingSet.builder(name);
+        moves.forEach(builder::mapClass);
+
+        for (Shape before : old.values()) {
+            Shape after = current.get(moves.getOrDefault(before.name(), before.name()));
+
+            if (after == null) {
+                continue;
+            }
+
+            // Compared as the newer release would spell them, so a method is
+            // not taken for a new one because its argument's class moved.
+            Map<Member, Member> originals = new java.util.IdentityHashMap<>();
+            pair(respelled(before.fields(), moved, originals), after.fields(), (from, to) -> {
+                Member was = originals.get(from);
+
+                if (!sharesOnlyAPrefix(from.name(), to.name())) {
+                    builder.mapField(before.name(), was.name(), was.descriptor(), to.name());
+                }
+            });
+            pair(respelled(before.methods(), moved, originals), after.methods(), (from, to) -> {
+                Member was = originals.get(from);
+
+                if (!sharesOnlyAPrefix(from.name(), to.name())) {
+                    builder.mapMethod(before.name(), was.name(), was.descriptor(), to.name());
+                }
+            });
+        }
+
+        return builder.build();
+    }
+
+    /** First words a whole family of unrelated members leads with, which say nothing about any two of them. */
+    private static final Set<String> FAMILY_WORDS = Set.of("clientbound", "serverbound", "max", "min");
+
+    /**
+     * Whether all two names share is the family they belong to: {@code
+     * CLIENTBOUND_COMMANDS} leaving the packet types and {@code
+     * CLIENTBOUND_ADD_ENTITY_MOTION} arriving is no packet renamed.
+     */
+    private static boolean sharesOnlyAPrefix(String before, String after) {
+        List<String> first = new ArrayList<>(words(before));
+        List<String> second = new ArrayList<>(words(after));
+
+        if (first.isEmpty() || !FAMILY_WORDS.contains(first.get(0))) {
+            return false;
+        }
+
+        first.remove(0);
+        return first.stream().noneMatch(second::contains);
+    }
+
+    private static List<Member> respelled(List<Member> members, org.objectweb.asm.commons.Remapper names,
+            Map<Member, Member> originals) {
+        List<Member> out = new ArrayList<>(members.size());
+
+        for (Member member : members) {
+            Member mapped = new Member(member.name(), member.descriptor().startsWith("(")
+                    ? names.mapMethodDesc(member.descriptor()) : names.mapDesc(member.descriptor()), member.access());
+            originals.put(mapped, member);
+            out.add(mapped);
+        }
+
+        return out;
+    }
+
+    /** Classes that changed their name along with their place, which nothing short of knowing it pairs. */
+    private static final Map<String, String> RENAMED = Map.of(
+            "net/minecraft/commands/SharedSuggestionProvider",
+            "net/minecraft/commands/suggestions/SuggestionContext");
+
+    /**
+     * The classes that moved: gone from where they were, and the one class of
+     * the same simple name to have appeared. An inner class goes with its
+     * outer one. One of a name on each side is required, and that the two
+     * have something in common, so that a new class that merely shares a
+     * removed one's name is not taken for it.
+     */
+    static Map<String, String> moves(Map<String, Shape> old, Map<String, Shape> current) {
+        Map<String, List<String>> gone = new LinkedHashMap<>();
+        Map<String, List<String>> added = new LinkedHashMap<>();
+        old.keySet().stream().filter(name -> name.indexOf('$') < 0 && !current.containsKey(name)).sorted()
+                .forEach(name -> gone.computeIfAbsent(simpleName(name), ignored -> new ArrayList<>()).add(name));
+        current.keySet().stream().filter(name -> name.indexOf('$') < 0 && !old.containsKey(name)).sorted()
+                .forEach(name -> added.computeIfAbsent(simpleName(name), ignored -> new ArrayList<>()).add(name));
+        Map<String, String> out = new LinkedHashMap<>();
+
+        gone.forEach((simple, from) -> {
+            List<String> to = added.getOrDefault(simple, List.of());
+
+            if (from.size() == 1 && to.size() == 1 && alike(old.get(from.get(0)), current.get(to.get(0)))) {
+                out.put(from.get(0), to.get(0));
+            }
+        });
+
+        RENAMED.forEach((from, to) -> {
+            if (gone.getOrDefault(simpleName(from), List.of()).contains(from) && current.containsKey(to)) {
+                out.put(from, to);
+            }
+        });
+
+        for (String name : old.keySet()) {
+            int dollar = name.indexOf('$');
+
+            if (dollar > 0 && out.containsKey(name.substring(0, dollar))) {
+                String moved = out.get(name.substring(0, dollar)) + name.substring(dollar);
+
+                if (current.containsKey(moved)) {
+                    out.put(name, moved);
+                }
+            }
+        }
+
+        return out;
+    }
+
+    /** Whether at least half of what the smaller of two classes declares, by name, the other declares too. */
+    private static boolean alike(Shape before, Shape after) {
+        Set<String> first = memberNames(before);
+        Set<String> second = memberNames(after);
+        int smaller = Math.min(first.size(), second.size());
+
+        if (smaller == 0) {
+            return true;
+        }
+
+        first.retainAll(second);
+        return first.size() * 2 >= smaller;
+    }
+
+    private static Set<String> memberNames(Shape shape) {
+        Set<String> out = new HashSet<>();
+
+        for (List<Member> members : List.of(shape.fields(), shape.methods())) {
+            for (Member member : members) {
+                if (member.isMatchable()) {
+                    out.add(member.name());
+                }
+            }
+        }
+
+        return out;
+    }
+
+    private static String simpleName(String internalName) {
+        return internalName.substring(internalName.lastIndexOf('/') + 1);
+    }
+
     private interface Renamed {
         void accept(Member from, Member to);
     }

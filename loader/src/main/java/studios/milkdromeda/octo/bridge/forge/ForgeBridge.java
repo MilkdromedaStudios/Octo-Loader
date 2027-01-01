@@ -60,7 +60,7 @@ public final class ForgeBridge implements LoaderBridge {
         // Which mod is being constructed is marked by the launcher, around this
         // call and around every lifecycle dispatch, so a mod reaching for its own
         // bus from a setup handler finds the same one it found in its constructor.
-        for (EntrypointSpec spec : specs) {
+        for (EntrypointSpec spec : commonFirst(mod, specs)) {
             if (isTheOtherLoaders(mod, spec.className())) {
                 // One jar for Forge and NeoForge has a @Mod class for each, and
                 // each is written against its own loader's API. Constructing
@@ -96,6 +96,17 @@ public final class ForgeBridge implements LoaderBridge {
         if (!mod.isFailed()) {
             AnnotatedClasses.subscribe(mod, classLoader);
         }
+    }
+
+    /**
+     * The classes for both sides before those for one, as NeoForge runs them:
+     * Steam 'n' Rails' client class reads the event bus its main class keeps.
+     */
+    static List<EntrypointSpec> commonFirst(LoadedMod mod, List<EntrypointSpec> specs) {
+        List<EntrypointSpec> out = new java.util.ArrayList<>(specs);
+        out.sort(java.util.Comparator.comparing(
+                spec -> AnnotatedClasses.namesSide(mod, spec.className(), MOD_ANNOTATIONS)));
+        return out;
     }
 
     /**

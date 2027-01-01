@@ -97,8 +97,9 @@ public final class NeoGameEvents {
 
     public static void registerCommands(Object commands, Object selection, Object context) {
         try {
-            Object dispatcher = commands.getClass().getMethod("getDispatcher").invoke(commands);
-            post(commands, EVENT + "RegisterCommandsEvent", dispatcher, selection, context);
+            boolean itself = commands.getClass().getName().equals("com.mojang.brigadier.CommandDispatcher");
+            Object dispatcher = itself ? commands : commands.getClass().getMethod("getDispatcher").invoke(commands);
+            post(context, EVENT + "RegisterCommandsEvent", dispatcher, selection, context);
         } catch (ReflectiveOperationException | RuntimeException e) {
             report("RegisterCommandsEvent", e);
         }

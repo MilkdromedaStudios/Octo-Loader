@@ -53,9 +53,74 @@ public final class MemberIndex {
     private final Map<String, Shape> shapes = new ConcurrentHashMap<>();
     private final Map<String, Set<String>> addedInterfaces = new ConcurrentHashMap<>();
 
+    /** The index this one is an older look at, or {@code null} when it is of the game as it is. */
+    private final MemberIndex now;
+    /** For an older look: what a class declared then, without what it declares now. */
+    private final Map<String, Shape> then = new ConcurrentHashMap<>();
+    /** The older looks at this index, which keep what they read through it. */
+    private final List<MemberIndex> looks = new java.util.concurrent.CopyOnWriteArrayList<>();
+
     /** @param classBytes the class file for an internal name, or {@code null} when nothing has it */
     public MemberIndex(Function<String, byte[]> classBytes) {
+        this(classBytes, null);
+    }
+
+    private MemberIndex(Function<String, byte[]> classBytes, MemberIndex now) {
         this.classBytes = classBytes;
+        this.now = now;
+    }
+
+    /**
+     * This index with the game as an older release had it: its classes declare
+     * what they did then as well as what they do now, and extend what they did
+     * then. What is told apart by it is whether a member a mod names is one
+     * the mod was right to expect of that release.
+     *
+     * @param older the class files of that release, in the names the game uses now
+     */
+    public MemberIndex asOf(Function<String, byte[]> older) {
+        MemberIndex look = new MemberIndex(older, this);
+        looks.add(look);
+        return look;
+    }
+
+    /**
+     * Whether the older release this is a look at had the method, whatever
+     * the game has now. Of an index that is no such look: whether it is there.
+     */
+    public boolean hasMethodBefore(String owner, String name, String descriptor) {
+        if (now == null) {
+            return hasMethod(owner, name, descriptor);
+        }
+
+        java.util.ArrayDeque<String> pending = new java.util.ArrayDeque<>(List.of(owner));
+        Set<String> seen = new HashSet<>();
+
+        while (!pending.isEmpty()) {
+            String type = pending.poll();
+
+            if (!seen.add(type)) {
+                continue;
+            }
+
+            Shape shape = shape(type);
+
+            if (shape == null) {
+                continue;
+            }
+
+            if (then.getOrDefault(type, shape).methods().contains(name + descriptor)) {
+                return true;
+            }
+
+            if (shape.superName() != null) {
+                pending.add(shape.superName());
+            }
+
+            pending.addAll(shape.interfaces());
+        }
+
+        return false;
     }
 
     /** Records that a mixin makes {@code target} implement {@code iface}. */
@@ -365,7 +430,7 @@ public final class MemberIndex {
     }
 
     private List<String> allInterfaces(Shape shape) {
-        Set<String> added = addedInterfaces.get(shape.name());
+        Set<String> added = (now == null ? this : now).addedInterfaces.get(shape.name());
 
         if (added == null || added.isEmpty()) {
             return shape.interfaces();
@@ -415,6 +480,10 @@ public final class MemberIndex {
             return null;
         }
 
+        if (now != null) {
+            return olderShape(internalName);
+        }
+
         Shape shape = shapes.get(internalName);
 
         if (shape == null) {
@@ -443,6 +512,48 @@ public final class MemberIndex {
         return shape == ABSENT ? null : shape;
     }
 
+    /** A game class as it was and is at once; anything else as it is. */
+    private Shape olderShape(String internalName) {
+        Shape known = shapes.get(internalName);
+
+        if (known != null) {
+            return known;
+        }
+
+        Shape old = read(internalName);
+
+        // A JDK class is read the same way by either.
+        if (old == ABSENT || internalName.startsWith("java/")) {
+            return now.shape(internalName);
+        }
+
+        Shape current = now.shape(internalName);
+        then.put(internalName, old);
+
+        if (current == null) {
+            // Gone, or being read at this moment; only the first is for good.
+            return old;
+        }
+
+        Set<String> interfaces = new LinkedHashSet<>(old.interfaces());
+        interfaces.addAll(current.interfaces());
+        Set<String> methods = new LinkedHashSet<>(old.methods());
+        methods.addAll(current.methods());
+        Set<String> fields = new LinkedHashSet<>(old.fields());
+        fields.addAll(current.fields());
+        Set<String> staticMethods = new LinkedHashSet<>(old.staticMethods());
+        staticMethods.addAll(current.staticMethods());
+        // What the access rules opened is open: the newer flags where both have it.
+        Map<String, Integer> access = new java.util.HashMap<>(old.access());
+        access.putAll(current.access());
+        // A class the loader API's patches gave a superclass has it in every look.
+        String above = "java/lang/Object".equals(old.superName()) ? current.superName() : old.superName();
+        Shape both = new Shape(internalName, above, List.copyOf(interfaces), current.isInterface(),
+                methods, fields, staticMethods, access, current.classAccess());
+        shapes.put(internalName, both);
+        return both;
+    }
+
     /**
      * Forgets every shape read so far. For when the transformers a shape is
      * read through have changed: a class read before access rules were
@@ -450,6 +561,7 @@ public final class MemberIndex {
      */
     public void forgetAll() {
         shapes.clear();
+        looks.forEach(MemberIndex::forgetAll);
     }
 
     private Shape read(String internalName) {

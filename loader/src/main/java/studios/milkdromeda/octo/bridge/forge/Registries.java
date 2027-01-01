@@ -1,13 +1,19 @@
 package studios.milkdromeda.octo.bridge.forge;
 
+import java.lang.reflect.Method;
 import java.util.Collections;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 
 import studios.milkdromeda.octo.util.Failures;
+import studios.milkdromeda.octo.util.OctoLog;
 
 /** The game's registries, as NeoForge's registration needs them answered. */
 public final class Registries {
+    private static final OctoLog LOG = OctoLog.of(Registries.class);
+
     /**
      * The vanilla registries whose entries make their own holders as they are
      * constructed: a block, an item, a fluid, an entity type or a game event
@@ -19,11 +25,16 @@ public final class Registries {
     private static final Set<Object> BUILT_INTRUSIVE = Collections.synchronizedSet(
             Collections.newSetFromMap(new WeakHashMap<>()));
 
+    /** Whether the game says so as it builds each, which newer ones do; the list above is then not asked. */
+    private static volatile boolean told;
+
     private Registries() {
     }
 
     /** Called at the end of {@code MappedRegistry}'s constructor that says whether it gives intrusive holders. */
     public static void built(Object registry, boolean intrusive) {
+        told = true;
+
         if (intrusive && registry != null) {
             BUILT_INTRUSIVE.add(registry);
         }
@@ -41,8 +52,8 @@ public final class Registries {
 
     /** Called from the {@code unfreeze} added to {@code MappedRegistry}. */
     public static boolean hasIntrusiveHolders(Object registry) {
-        if (BUILT_INTRUSIVE.contains(registry)) {
-            return true;
+        if (told || BUILT_INTRUSIVE.contains(registry)) {
+            return BUILT_INTRUSIVE.contains(registry);
         }
 
         try {
@@ -55,5 +66,64 @@ public final class Registries {
             Failures.rethrowIfFatal(e);
             return false;
         }
+    }
+
+    /**
+     * Makes a registry ready to be frozen after mods registered in it.
+     *
+     * <p>A freeze that throws leaves the registry marked frozen and half made,
+     * with no lookup of its entries' components: everything that asks an item
+     * for one fails from then on. What it throws over is a mod's loss, not the
+     * game's: an item that was made and never registered, because its maker
+     * failed after it, and a tag that was asked for before the tags are read.
+     */
+    public static void settle(Object registry) {
+        try {
+            Class<?> type = registry.getClass();
+
+            while (!type.getName().equals("net.minecraft.core.MappedRegistry")) {
+                type = type.getSuperclass();
+
+                if (type == null) {
+                    return;
+                }
+            }
+
+            if (field(type, "unregisteredIntrusiveHolders", registry) instanceof Map<?, ?> left && !left.isEmpty()) {
+                LOG.warn("{} entr(ies) of {} were made and never registered; they are not in the game", left.size(),
+                        registry);
+                left.clear();
+            }
+
+            if (field(type, "frozenTags", registry) instanceof Map<?, ?> tags) {
+                for (Object tag : tags.values()) {
+                    if (!(boolean) method(tag.getClass(), "isBound").invoke(tag)) {
+                        method(tag.getClass(), "bind", List.class).invoke(tag, List.of());
+                    }
+                }
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            LOG.debug("{} is frozen as it is: {}", registry, e.toString());
+        }
+    }
+
+    private static Object field(Class<?> owner, String name, Object of) throws ReflectiveOperationException {
+        var field = owner.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(of);
+    }
+
+    private static Method method(Class<?> owner, String name, Class<?>... types) throws NoSuchMethodException {
+        for (Class<?> type = owner; type != null; type = type.getSuperclass()) {
+            try {
+                Method method = type.getDeclaredMethod(name, types);
+                method.setAccessible(true);
+                return method;
+            } catch (NoSuchMethodException e) {
+                // Further up.
+            }
+        }
+
+        throw new NoSuchMethodException(owner.getName() + "." + name);
     }
 }

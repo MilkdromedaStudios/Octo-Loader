@@ -24,6 +24,7 @@ import studios.milkdromeda.octo.compat.TimeCapsule;
 import studios.milkdromeda.octo.compat.api.Equivalents;
 import studios.milkdromeda.octo.compat.mapping.MappingProvider;
 import studios.milkdromeda.octo.compat.mapping.MappingRegistry;
+import studios.milkdromeda.octo.compat.mapping.MappingSet;
 import studios.milkdromeda.octo.bridge.forge.NeoRegistration;
 import studios.milkdromeda.octo.discovery.Discovery;
 import studios.milkdromeda.octo.discovery.ModDiscoverer;
@@ -79,6 +80,14 @@ import studios.milkdromeda.octo.transform.MemberIndex;
 import studios.milkdromeda.octo.transform.MissingClassTransformer;
 import studios.milkdromeda.octo.transform.MissingMemberTransformer;
 import studios.milkdromeda.octo.transform.PhantomClasses;
+import studios.milkdromeda.octo.transform.Shims;
+import studios.milkdromeda.octo.transform.bridge.BridgeRelease;
+import studios.milkdromeda.octo.transform.bridge.GameBridges;
+import studios.milkdromeda.octo.transform.bridge.LibraryNames;
+import studios.milkdromeda.octo.transform.bridge.ReleaseCalls;
+import studios.milkdromeda.octo.transform.bridge.ReleaseHooks;
+import studios.milkdromeda.octo.transform.bridge.ReleaseOverrides;
+import studios.milkdromeda.octo.transform.bridge.ReleaseSupers;
 import studios.milkdromeda.octo.transform.TransformPipeline;
 import studios.milkdromeda.octo.transform.Transformer;
 import studios.milkdromeda.octo.util.Failures;
@@ -339,6 +348,19 @@ public final class OctoLauncher {
         // loader, which ships with the loader rather than as a mod.
         apiLibraries = LoaderApiLibraries.resolve(context, mods);
         apiLibraries.forEach(classLoader::addLibrary);
+
+        // Past the release Octo bridges from, everything carried for older
+        // mods is taken on from it, and the loader API they get with it.
+        if (mods.stream().anyMatch(LoadedMod::isFromAnotherVersion)) {
+            bridge = bridgeRelease();
+            bridgedApi = bridge != null && !apiLibraries.isEmpty()
+                    && LoaderApiLibraries.releaseFor(context, mods).equals(MappingProvider.BRIDGE);
+
+            if (bridgedApi) {
+                classLoader.addGlobalTransformer(new LibraryNames(bridge, LoaderApiLibraries.PACKAGES));
+            }
+        }
+
         studios.milkdromeda.octo.bridge.ModPacks.libraries(apiLibraries);
 
         if (!apiLibraries.isEmpty() && !context.compat().strict()) {
@@ -352,6 +374,7 @@ public final class OctoLauncher {
         }
 
         if (apiLibraries.stream().anyMatch(jar -> jar.getFileName().toString().startsWith("neoforge-"))) {
+            readEnumExtensions(mods);
             classLoader.addGlobalTransformer(new ExtensibleEnums());
             // The game events NeoForge's patches fire: ticks, server life,
             // commands, levels and players.
@@ -411,7 +434,7 @@ public final class OctoLauncher {
 
         // The API jars expect the game their installer patched; what they
         // publish about that shape is applied before the game loads a class.
-        apiPatches = LoaderApiPatches.read(apiLibraries);
+        apiPatches = LoaderApiPatches.read(apiLibraries, bridgedApi ? bridge.since() : MappingSet.EMPTY);
         Transformer rebaser = apiPatches.rebaser();
 
         if (rebaser != null) {
@@ -565,6 +588,12 @@ public final class OctoLauncher {
             LOG.info("{} class(es) this Minecraft no longer has were added back from older releases:",
                     restorer.restored().size());
             restorer.restored().forEach(entry -> LOG.info("  {}", entry));
+        }
+
+        if (gapsSinceBridge != null && !gapsSinceBridge.gaps().isEmpty()) {
+            LOG.info("{} member(s) Minecraft {} had and {} does not, which nothing Octo carries answers for:",
+                    gapsSinceBridge.gaps().size(), MappingProvider.BRIDGE, context.minecraftVersion());
+            gapsSinceBridge.gaps().forEach(gap -> LOG.info("  {}", gap));
         }
 
         if (gameGaps != null && !gameGaps.gaps().isEmpty()) {
@@ -881,6 +910,32 @@ public final class OctoLauncher {
         return out;
     }
 
+    /** The constants NeoForge mods give the game's enums, by the file their metadata names. */
+    private static void readEnumExtensions(List<LoadedMod> mods) {
+        for (LoadedMod mod : mods) {
+            for (Path jar : mod.format() == ModFormat.NEOFORGE ? mod.rootJars() : List.<Path>of()) {
+                if (jar == null || !Files.isRegularFile(jar)) {
+                    continue;
+                }
+
+                try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jar.toFile())) {
+                    java.util.zip.ZipEntry metadata = zip.getEntry(ModFormat.NEOFORGE.metadataPath());
+                    String named = metadata == null ? null : studios.milkdromeda.octo.mod.format.ForgeMetadataParser
+                            .enumExtensions(zip.getInputStream(metadata).readAllBytes());
+                    java.util.zip.ZipEntry file = named == null ? null : zip.getEntry(named);
+
+                    if (file != null) {
+                        studios.milkdromeda.octo.bridge.EnumExtensions.read(mod.id(), new String(
+                                zip.getInputStream(file).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                } catch (java.io.IOException | RuntimeException e) {
+                    LOG.warn("{} extends enums of the game in a file that could not be read: {}", mod.id(),
+                            e.toString());
+                }
+            }
+        }
+    }
+
     private void installGameGapBypass(List<LoadedMod> mods, OctoClassLoader classLoader) {
         boolean translated = mods.stream().anyMatch(LoadedMod::isFromAnotherVersion);
 
@@ -936,30 +991,53 @@ public final class OctoLauncher {
         MemberIndex index = new MemberIndex(classLoader::rawClassBytes);
         memberIndex = index;
         MixinInterfaces.collect(mods, index);
-        gameGaps = MissingMemberTransformer.forTranslatedMods(index,
-                apiLibraries.isEmpty() ? List.of() : LoaderApiLibraries.PACKAGES).withEquivalents(equivalents);
+        BridgeRelease release = bridge;
+        // What the old mods are answered with is written for the bridged
+        // release, so what it needs to know of the game is asked of that one;
+        // the last step, from there to the game itself, follows it.
+        MemberIndex shape = release == null ? index : index.asOf(release::classBytes);
+        List<String> apiPackages = apiLibraries.isEmpty() ? List.of() : LoaderApiLibraries.PACKAGES;
+
+        // Before anything asks whether a member is there: a wider type has it.
+        if (translated) {
+            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.WidenedTypes(shape));
+            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.ConcreteForms(shape));
+        }
+
+        // The loader API jars too, unless they are the running game's own.
+        gameGaps = MissingMemberTransformer.forTranslatedMods(shape,
+                release == null || bridgedApi ? apiPackages : List.of())
+                .withEquivalents(equivalents);
+        List<Transformer> sinceBridge = release == null ? List.of()
+                : bridges(release, classLoader, shape, index, apiPackages);
 
         // Older screens draw through the GuiGraphics Octo carries for 26.x:
         // before the bypass, which would otherwise skip every old drawing call.
         if (translated && context.side() == Side.CLIENT) {
-            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.LegacyScreenBridge(index));
+            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.LegacyScreenBridge(shape));
+            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.LegacyInputBridge(shape));
         }
 
+        // What a bridge answers for is not left to the bypass.
+        List<Transformer> beforeGaps = release == null ? List.of() : List.of(ReleaseCalls.early(shape, gameBridges));
+        beforeGaps.forEach(classLoader::addGlobalTransformer);
         classLoader.addGlobalTransformer(gameGaps);
 
         if (translated) {
             classLoader.addGlobalTransformer(new RegistrationIds());
             classLoader.addGlobalTransformer(new RegistrateSupport());
             classLoader.addGlobalTransformer(new UnboundComponents());
-            classLoader.addGlobalTransformer(new ValueIoBridge(index));
-            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.SynchedDataBridge(index));
-            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.InteractionBridge(index));
-            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.FinalFieldWrites(index));
+            classLoader.addGlobalTransformer(new ValueIoBridge(shape));
+            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.SynchedDataBridge(shape));
+            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.InteractionBridge(shape));
 
             if (context.side() == Side.CLIENT) {
                 classLoader.addGlobalTransformer(new LegacyRendererBridge());
                 classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.GlContextGuard());
             }
+
+            sinceBridge.forEach(classLoader::addGlobalTransformer);
+            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.FinalFieldWrites(index));
 
             classLoader.addGlobalTransformer(new AbstractGaps(index));
 
@@ -967,6 +1045,7 @@ public final class OctoLauncher {
                 classLoader.addGlobalTransformer(new RegistryLoadGuard());
                 classLoader.addGlobalTransformer(new NullTagGuard());
                 classLoader.addGlobalTransformer(new GameMethodGuard());
+                classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.RecipeGuard());
             }
 
             classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.TextureBounds());
@@ -985,12 +1064,17 @@ public final class OctoLauncher {
             }
         }
 
+        if (!translated) {
+            sinceBridge.forEach(classLoader::addGlobalTransformer);
+        }
+
         // Then the classes that are gone outright: added back from the release
         // the mod came from where that release has them, so a stand-in is only
         // ever what is left over.
         if (translated && mappings != null && !Boolean.getBoolean("octo.noRestore")) {
             restorer = ClassRestorer.forMods(mods, mappings, context.side(),
-                    context.octoDir().resolve("cache").resolve("restored"));
+                    context.octoDir().resolve("cache").resolve("restored"), context.gameJars(),
+                    context.minecraftVersion());
 
             if (restorer != null) {
                 Transformer fit = new SupertypeFit(index, true);
@@ -1018,7 +1102,18 @@ public final class OctoLauncher {
                         // back for Farmer's Delight, overrides a method 26.x
                         // made final, and could not be defined.
                         byte[] fitted = finals.transform(className, fit.transform(className, bytes, context), context);
-                        return verify.transform(className, bypass.transform(className, fitted, context), context);
+
+                        for (Transformer step : beforeGaps) {
+                            fitted = step.transform(className, fitted, context);
+                        }
+
+                        byte[] bridged = bypass.transform(className, fitted, context);
+
+                        for (Transformer step : sinceBridge) {
+                            bridged = step.transform(className, bridged, context);
+                        }
+
+                        return verify.transform(className, bridged, context);
                     }
                 });
                 index.forgetAbsent();
@@ -1026,6 +1121,85 @@ public final class OctoLauncher {
             }
         }
     }
+
+    /**
+     * The release Octo bridges from, when the game is a later one: its jar,
+     * and what was renamed since.
+     */
+    private BridgeRelease bridgeRelease() {
+        if (mappings == null || !MappingProvider.isPastBridge(context.minecraftVersion())) {
+            return null;
+        }
+
+        try {
+            Path jar = mappings.clientJar(MappingProvider.BRIDGE).orElse(null);
+            MappingSet since = jar == null ? null : mappings.sinceBridge(context.gameJars(),
+                    context.minecraftVersion(), context.side() == Side.SERVER ? "server" : "client").orElse(null);
+
+            if (since != null) {
+                return new BridgeRelease(jar, since);
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            LOG.warn("Minecraft {} could not be read: {}", MappingProvider.BRIDGE, Failures.describe(e));
+        }
+
+        LOG.warn("Octo knows older mods by Minecraft {}, which it could not get; much of what they need from "
+                + "Minecraft {} will be missing", MappingProvider.BRIDGE, context.minecraftVersion());
+        return null;
+    }
+
+    /**
+     * The step from the bridged release to the game: what it is answered with
+     * is compiled against the game itself (src/bridge264).
+     */
+    private List<Transformer> bridges(BridgeRelease release, OctoClassLoader classLoader, MemberIndex then,
+            MemberIndex now, List<String> apiPackages) {
+        Shims.bridgeFrom(release);
+        List<Transformer> steps = new ArrayList<>();
+        List<String> carried = classLoader.installBridge(release, new Transformer() {
+            @Override
+            public String name() {
+                return "provided-repair";
+            }
+
+            @Override
+            public byte[] transform(String className, byte[] bytes,
+                    studios.milkdromeda.octo.transform.TransformContext context) {
+                byte[] out = bytes;
+
+                for (Transformer step : steps) {
+                    out = step.transform(className, out, context);
+                }
+
+                return out;
+            }
+        });
+        GameBridges table = GameBridges.read(carried, classLoader::providedBytes);
+        gameBridges = table;
+
+
+        if (mixinTargets != null) {
+            mixinTargets.useBridges(table, now);
+        }
+
+        gapsSinceBridge = MissingMemberTransformer.forTranslatedMods(now, apiPackages).withEquivalents(equivalents);
+        List<String> covered = bridgedApi ? apiPackages : List.of();
+        classLoader.addGlobalTransformer(new ReleaseHooks(table));
+        steps.add(new ReleaseSupers(table, covered));
+        steps.add(new ReleaseOverrides(then, now, table, covered));
+        steps.add(new ReleaseCalls(now, table, covered));
+        steps.add(gapsSinceBridge);
+        return List.copyOf(steps);
+    }
+
+    /** The release Octo bridges from, when the game is a later one and a mod is not. */
+    private BridgeRelease bridge;
+
+    /** Whether the loader API jars are that release's as well. */
+    private boolean bridgedApi;
+
+    /** What the bridged release had and this game does not, which nothing answers for; collected over the launch. */
+    private MissingMemberTransformer gapsSinceBridge;
 
     /** The final and sealed game classes opened for the mods that extend them. */
     private OpenTypes openTypes;
@@ -1111,6 +1285,9 @@ public final class OctoLauncher {
         classLoader.addGlobalTransformer(mixinTargets);
     }
 
+    /** What answers for what the running release of the game lost, or {@code null} when it lost nothing. */
+    private GameBridges gameBridges;
+
     /** What this Minecraft has instead of what the mods expect; read once per launch. */
     private Equivalents equivalents = Equivalents.EMPTY;
 
@@ -1150,7 +1327,12 @@ public final class OctoLauncher {
         AccessRules rules = builder.build();
 
         if (!rules.isEmpty()) {
-            classLoader.addGlobalTransformer(new AccessRuleTransformer(rules));
+            Transformer opened = new AccessRuleTransformer(rules);
+            classLoader.addGlobalTransformer(opened);
+
+            if (bridge != null) {
+                bridge.openedBy(opened);
+            }
         }
     }
 

@@ -64,6 +64,11 @@ public final class GameEventHooks implements Transformer {
             new Point("net/minecraft/commands/Commands", "<init>",
                     "(Lnet/minecraft/commands/Commands$CommandSelection;Lnet/minecraft/commands/CommandBuildContext;)V",
                     true, "registerCommands", new int[] { 0, 1, 2 }, null),
+            // Since 26.4 a dispatcher is filled by a method that makes none.
+            new Point("net/minecraft/commands/Commands", "registerVanillaCommands",
+                    "(Lcom/mojang/brigadier/CommandDispatcher;Lnet/minecraft/commands/Commands$CommandSelection;"
+                            + "Lnet/minecraft/commands/CommandBuildContext;)V",
+                    true, "registerCommands", new int[] { 0, 1, 2 }, null),
             new Point(SERVER_LEVEL, "<init>", null, true, "levelLoad", new int[] { 0 }, null),
             new Point(SERVER_LEVEL, "close", "()V", false, "levelUnload", new int[] { 0 }, null),
             new Point(CLIENT_LEVEL, "<init>", null, true, "levelLoad", new int[] { 0 }, null),
@@ -113,14 +118,14 @@ public final class GameEventHooks implements Transformer {
                     String[] exceptions) {
                 MethodVisitor delegate = super.visitMethod(access, name, descriptor, signature, exceptions);
 
-                if (delegate == null || (access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT)) != 0) {
+                if (delegate == null || (access & Opcodes.ACC_ABSTRACT) != 0) {
                     return delegate;
                 }
 
                 List<Point> here = points.stream()
                         .filter(point -> point.name().equals(name)
                                 && (point.descriptor() == null || point.descriptor().equals(descriptor)))
-                        .filter(point -> fits(point, descriptor))
+                        .filter(point -> fits(point, descriptor, (access & Opcodes.ACC_STATIC) != 0))
                         .toList();
 
                 if (here.isEmpty()) {
@@ -169,12 +174,15 @@ public final class GameEventHooks implements Transformer {
     }
 
     /** Whether each slot a point passes holds a reference in a method of this descriptor. */
-    private static boolean fits(Point point, String descriptor) {
+    private static boolean fits(Point point, String descriptor, boolean isStatic) {
         org.objectweb.asm.Type[] arguments = org.objectweb.asm.Type.getArgumentTypes(descriptor);
         int[] slotSorts = new int[64];
         java.util.Arrays.fill(slotSorts, -1);
-        slotSorts[0] = org.objectweb.asm.Type.OBJECT;
-        int slot = 1;
+        int slot = 0;
+
+        if (!isStatic) {
+            slotSorts[slot++] = org.objectweb.asm.Type.OBJECT;
+        }
 
         for (org.objectweb.asm.Type argument : arguments) {
             if (slot < slotSorts.length) {

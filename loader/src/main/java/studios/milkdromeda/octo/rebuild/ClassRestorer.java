@@ -57,7 +57,7 @@ public final class ClassRestorer {
     private static final OctoLog LOG = OctoLog.of(ClassRestorer.class);
 
     /** Bumped whenever restored classes are written differently, so old copies are not reused. */
-    private static final String FORMAT = "2";
+    private static final String FORMAT = "3";
 
     private static final List<String> GAME_PACKAGES = List.of("net/minecraft/", "com/mojang/");
     private static final List<String> CLIENT_PACKAGES = List.of(
@@ -65,6 +65,8 @@ public final class ClassRestorer {
 
     private final MappingProvider mappings;
     private final List<String> releases;
+    private final List<Path> gameJars;
+    private final String gameVersion;
     private final boolean server;
     private final Path cache;
     private final Map<String, Optional<Source>> sources = new ConcurrentHashMap<>();
@@ -79,19 +81,38 @@ public final class ClassRestorer {
      *                 stale
      */
     public ClassRestorer(MappingProvider mappings, List<String> releases, Side side, Path cache) {
+        this(mappings, releases, side, cache, List.of(), "");
+    }
+
+    /**
+     * @param gameJars    the running game, which classes added back are made to fit
+     * @param gameVersion its version
+     */
+    public ClassRestorer(MappingProvider mappings, List<String> releases, Side side, Path cache, List<Path> gameJars,
+            String gameVersion) {
         this.mappings = mappings;
         this.releases = List.copyOf(releases);
+        this.gameJars = List.copyOf(gameJars);
+        this.gameVersion = gameVersion;
         this.server = side == Side.SERVER;
         this.cache = cache;
     }
 
     /** A restorer for the releases the given mods were built for, or {@code null} when none is known. */
-    public static ClassRestorer forMods(List<LoadedMod> mods, MappingProvider mappings, Side side, Path cache) {
+    public static ClassRestorer forMods(List<LoadedMod> mods, MappingProvider mappings, Side side, Path cache,
+            List<Path> gameJars, String gameVersion) {
         Set<String> releases = new TreeSet<>(Comparator.comparing(Version::parse).reversed());
 
         for (LoadedMod mod : mods) {
             if (!mod.isFromAnotherVersion()) {
                 continue;
+            }
+
+            // First from the release mods are taken to on their way here: what
+            // it still had is the youngest copy of the class there is, in
+            // names every step since is known for.
+            if (MappingProvider.isPastBridge(gameVersion)) {
+                releases.add(MappingProvider.BRIDGE);
             }
 
             String release = ModRebuilder.builtFor(mod);
@@ -101,7 +122,8 @@ public final class ClassRestorer {
             }
         }
 
-        return releases.isEmpty() ? null : new ClassRestorer(mappings, new ArrayList<>(releases), side, cache);
+        return releases.isEmpty() ? null
+                : new ClassRestorer(mappings, new ArrayList<>(releases), side, cache, gameJars, gameVersion);
     }
 
     public List<String> releases() {
@@ -281,7 +303,8 @@ public final class ClassRestorer {
     }
 
     private Path cachedCopy(String release, String internalName) {
-        return cache.resolve(release + "-v" + FORMAT).resolve(internalName + ".class");
+        return cache.resolve(release + "-v" + FORMAT + (MappingProvider.isPastBridge(gameVersion)
+                ? "-for-" + gameVersion : "")).resolve(internalName + ".class");
     }
 
     private static void write(Path file, byte[] bytes) {
@@ -297,6 +320,19 @@ public final class ClassRestorer {
 
     private Optional<Source> open(String release) {
         Optional<Path> jar = mappings.clientJar(release);
+        MappingSet since = mappings.sinceBridge(gameJars, gameVersion, server ? "server" : "client")
+                .orElse(MappingSet.EMPTY);
+
+        if (release.equals(MappingProvider.BRIDGE)) {
+            try {
+                return jar.isEmpty() ? Optional.empty()
+                        : Optional.of(new Source(new ZipFile(jar.get().toFile()), MappingSet.EMPTY, since));
+            } catch (IOException e) {
+                LOG.warn("could not open Minecraft {}'s jar {}: {}", release, jar.get(), e.toString());
+                return Optional.empty();
+            }
+        }
+
         Optional<MappingSet> names = jar.isPresent() ? mappings.obfuscatedToCurrent(release) : Optional.empty();
 
         if (jar.isEmpty() || names.isEmpty()) {
@@ -305,7 +341,7 @@ public final class ClassRestorer {
         }
 
         try {
-            return Optional.of(new Source(new ZipFile(jar.get().toFile()), names.get()));
+            return Optional.of(new Source(new ZipFile(jar.get().toFile()), names.get(), since));
         } catch (IOException e) {
             LOG.warn("could not open Minecraft {}'s jar {}: {}", release, jar.get(), e.toString());
             return Optional.empty();
@@ -336,12 +372,23 @@ public final class ClassRestorer {
     static final class Source {
         private final ZipFile jar;
         private final MappingSet names;
+        private final MappingSet since;
         private final Map<String, String> obfuscatedByName = new HashMap<>();
         private final Map<String, List<String>> parents = new ConcurrentHashMap<>();
 
         Source(ZipFile jar, MappingSet names) {
+            this(jar, names, MappingSet.EMPTY);
+        }
+
+        /**
+         * @param names the release's own names to today's; empty for a year
+         *              release, whose jar carries its names
+         * @param since what the running game renamed after those
+         */
+        Source(ZipFile jar, MappingSet names, MappingSet since) {
             this.jar = jar;
             this.names = names;
+            this.since = since;
             names.classes().forEach((obf, named) -> obfuscatedByName.putIfAbsent(named, obf));
 
             // A removed inner class of a surviving outer one is spelled two ways
@@ -366,7 +413,7 @@ public final class ClassRestorer {
         }
 
         synchronized byte[] restore(String internalName) {
-            String obf = obfuscatedByName.get(internalName);
+            String obf = names.isEmpty() ? internalName : obfuscatedByName.get(internalName);
 
             if (obf == null) {
                 return null;
@@ -380,7 +427,18 @@ public final class ClassRestorer {
 
             ClassWriter writer = new ClassWriter(0);
             new ClassReader(original).accept(new ClassRemapper(new Opened(writer), asked(obf, internalName)), 0);
-            return writer.toByteArray();
+
+            if (since.isEmpty()) {
+                return writer.toByteArray();
+            }
+
+            // And from there to the running game, for a year release later
+            // than the one the tables and bridges reach.
+            org.objectweb.asm.commons.Remapper later = since.remapper(owner -> names.isEmpty()
+                    ? parentsOf(owner) : List.of());
+            ClassWriter moved = new ClassWriter(0);
+            new ClassReader(writer.toByteArray()).accept(new ClassRemapper(moved, later), 0);
+            return moved.toByteArray();
         }
 
         /**
