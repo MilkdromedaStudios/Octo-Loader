@@ -70,11 +70,21 @@ public final class ConcreteForms implements Transformer {
                         call.owner = concrete;
                         changed = true;
                     }
+                } else if (insn instanceof MethodInsnNode call && call.getOpcode() == Opcodes.INVOKESTATIC) {
+                    String grown = grown(call.owner, call.name + call.desc);
+
+                    if (grown != null) {
+                        call.owner = grown;
+                        changed = true;
+                    }
                 } else if (insn instanceof InvokeDynamicInsnNode dynamic) {
                     for (int i = 0; i < dynamic.bsmArgs.length; i++) {
                         if (dynamic.bsmArgs[i] instanceof Handle handle
-                                && handle.getTag() == Opcodes.H_NEWINVOKESPECIAL) {
-                            String concrete = concrete(handle.getOwner(), handle.getDesc());
+                                && (handle.getTag() == Opcodes.H_NEWINVOKESPECIAL
+                                || handle.getTag() == Opcodes.H_INVOKESTATIC)) {
+                            String concrete = handle.getTag() == Opcodes.H_INVOKESTATIC
+                                    ? grown(handle.getOwner(), handle.getName() + handle.getDesc())
+                                    : concrete(handle.getOwner(), handle.getDesc());
 
                             if (concrete != null) {
                                 dynamic.bsmArgs[i] = new Handle(handle.getTag(), concrete, handle.getName(),
@@ -99,6 +109,11 @@ public final class ConcreteForms implements Transformer {
     /** The class to make instead, or {@code null} when this one can be made or has no plain form. */
     private String concrete(String owner, String constructor) {
         int at = owner.lastIndexOf(ABSTRACT);
+        String grown = at < 0 ? grown(owner, "<init>" + constructor) : null;
+
+        if (grown != null) {
+            return grown;
+        }
 
         if (!owner.startsWith("net/minecraft/") || at < 0 || owner.indexOf('/', at + 1) >= 0) {
             return null;
@@ -108,5 +123,29 @@ public final class ConcreteForms implements Transformer {
         MemberIndex.Shape shape = index.shape(plain);
         return shape != null && shape.isConcrete() && !index.shape(owner).isConcrete()
                 && index.isSubtype(plain, owner) && shape.methods().contains("<init>" + constructor) ? plain : null;
+    }
+
+    /**
+     * The grown-up form of a model that became abstract when the young got
+     * models of their own: {@code AdultBeeModel} is what {@code BeeModel} was.
+     *
+     * @param method what is called of it, which it has to have and the abstract one must not
+     */
+    private String grown(String owner, String method) {
+        if (!owner.startsWith("net/minecraft/client/model/")) {
+            return null;
+        }
+
+        MemberIndex.Shape was = index.shape(owner);
+
+        if (was == null || was.isConcrete() || !method.startsWith("<init>") && was.methods().contains(method)) {
+            return null;
+        }
+
+        int name = owner.lastIndexOf('/') + 1;
+        String adult = owner.substring(0, name) + "Adult" + owner.substring(name);
+        MemberIndex.Shape shape = index.shape(adult);
+        return shape != null && shape.isConcrete() && index.isSubtype(adult, owner)
+                && shape.methods().contains(method) ? adult : null;
     }
 }

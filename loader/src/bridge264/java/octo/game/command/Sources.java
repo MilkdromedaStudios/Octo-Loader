@@ -11,6 +11,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.PermissionProviderCheck;
 import net.minecraft.server.permissions.PermissionSetSupplier;
 import studios.milkdromeda.octo.transform.bridge.Asks;
+import studios.milkdromeda.octo.transform.bridge.Instead;
 
 import java.util.function.Predicate;
 
@@ -50,6 +51,17 @@ public final class Sources {
         ServerOnlyCustomSuggestion asked = (server, context, builder) ->
                 original.getSuggestions(old(context), builder);
         return new CustomSuggestion.BrigadierWrapper<>(asked);
+    }
+
+    /** Whether someone may do what took this level, from 0 for everyone to 4. */
+    public static boolean allows(net.minecraft.server.permissions.PermissionSet permissions, int level) {
+        return level <= 0 || permissions.hasPermission(new net.minecraft.server.permissions.Permission.HasCommandLevel(
+                net.minecraft.server.permissions.PermissionLevel.byId(level)));
+    }
+
+    @Instead("net/minecraft/commands/CommandSourceStack.hasPermission")
+    public static boolean allows(CommandSourceStack source, int level) {
+        return allows(source.permissions(), level);
     }
 
     /** Who may use a command, which a mod says with any test at all. */

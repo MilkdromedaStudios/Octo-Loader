@@ -254,7 +254,7 @@ public final class GameEvents {
         }
 
         try {
-            return maker.get().newInstance(arguments);
+            return maker.get().newInstance(asTaken(maker.get(), arguments));
         } catch (InvocationTargetException | InstantiationException | IllegalAccessException
                 | IllegalArgumentException e) {
             report(type.getName(), Failures.unwrap(e));
@@ -284,6 +284,26 @@ public final class GameEvents {
         }
 
         return true;
+    }
+
+    /** Numbers as the constructor takes them: how far something fell was a float, and is a double. */
+    private static Object[] asTaken(Constructor<?> constructor, Object[] arguments) {
+        Class<?>[] parameters = constructor.getParameterTypes();
+        Object[] out = arguments.clone();
+
+        for (int i = 0; i < out.length; i++) {
+            if (out[i] instanceof Number number) {
+                out[i] = switch (parameters[i].getName()) {
+                    case "float" -> number.floatValue();
+                    case "double" -> number.doubleValue();
+                    case "int" -> number.intValue();
+                    case "long" -> number.longValue();
+                    default -> number;
+                };
+            }
+        }
+
+        return out;
     }
 
     private static void report(String event, Throwable e) {

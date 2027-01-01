@@ -41,7 +41,14 @@ public final class NeoGameEvents {
 
     // ------------------------------------------------------------------ ticks
 
+    private static volatile boolean clientKnown;
+
     public static void clientTick(Object minecraft, boolean pre) {
+        if (!clientKnown) {
+            clientKnown = true;
+            ForgeGameEvents.client(minecraft);
+        }
+
         post(minecraft, "net.neoforged.neoforge.client.event.ClientTickEvent$" + (pre ? "Pre" : "Post"));
         ForgeGameEvents.clientTick(pre);
     }

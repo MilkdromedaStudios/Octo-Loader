@@ -68,7 +68,7 @@ sourceSets {
     // only on a game past 26.3.
     bridge264 {
         java.srcDir 'src/bridge264/java'
-        compileClasspath += files(project(':client').minecraftClasspathOf(bridgedMinecraft)) + sourceSets.main.output
+        compileClasspath += files(project(':client').minecraftClasspathOf(bridgedMinecraft)) + sourceSets.main.output + sourceSets.legacyStubs.output
     }
 }
 

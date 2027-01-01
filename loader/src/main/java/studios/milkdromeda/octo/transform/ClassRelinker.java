@@ -75,6 +75,8 @@ public final class ClassRelinker implements Transformer {
      * tell: asked only when the first is absent and the second is there.
      */
     private static final Map<String, String> SUCCESSORS = Map.of(
+            "net/minecraft/world/level/GameRules$Key", "net/minecraft/world/level/gamerules/GameRule",
+            "net/minecraft/world/level/gamerules/GameRules$Key", "net/minecraft/world/level/gamerules/GameRule",
             "net/minecraft/util/random/WeightedRandomList", "net/minecraft/util/random/WeightedList",
             "net/minecraft/util/random/SimpleWeightedRandomList", "net/minecraft/util/random/WeightedList",
             "net/minecraft/util/random/SimpleWeightedRandomList$Builder",

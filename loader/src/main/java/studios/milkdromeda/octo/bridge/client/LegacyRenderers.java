@@ -44,6 +44,59 @@ public final class LegacyRenderers {
     private record Captured(Object blockEntity, float partialTick, Object camera) {
     }
 
+    /**
+     * What is being drawn, for old code that is handed none of it.
+     *
+     * @param state     the render state
+     * @param collector the frame's {@code SubmitNodeCollector}, or {@code null} once it is done collecting
+     * @param camera    the {@code CameraRenderState}, where it is known
+     */
+    public record Scene(Object state, Object collector, Object camera) {
+    }
+
+    private static final ThreadLocal<Scene> SCENE = new ThreadLocal<>();
+
+    public static Scene scene() {
+        return SCENE.get();
+    }
+
+    /** Sets what is being drawn, and answers what was, to be given to {@link #leave}. */
+    public static Scene enter(Object state, Object collector, Object camera) {
+        Scene previous = SCENE.get();
+        SCENE.set(new Scene(state, collector, camera));
+        return previous;
+    }
+
+    public static void leave(Scene previous) {
+        if (previous == null) {
+            SCENE.remove();
+        } else {
+            SCENE.set(previous);
+        }
+    }
+
+    /** What a render state was made from, or {@code null}. */
+    public static Object subject(Object state) {
+        Captured captured = state == null ? null : CAPTURED.get(state);
+        return captured == null ? null : captured.blockEntity();
+    }
+
+    public static float partialTick(Object state) {
+        Captured captured = state == null ? null : CAPTURED.get(state);
+        return captured == null ? 1 : captured.partialTick();
+    }
+
+    /** Says once for each class that its old drawing failed. */
+    public static void failed(Object who, Throwable e) {
+        Failures.rethrowIfFatal(e);
+
+        if (REPORTED.add(who.getClass())) {
+            LOG.warn("{} failed drawing the old way; what it drew before failing is shown: {}",
+                    who.getClass().getName(), Failures.describe(Failures.unwrap(e)));
+            OctoLog.detail(Failures.unwrap(e));
+        }
+    }
+
     private LegacyRenderers() {
     }
 
@@ -66,41 +119,33 @@ public final class LegacyRenderers {
         }
 
         Game game = game(renderer);
-        Recording recording = new Recording(game);
+        Drawing.Recorder recording = game.record();
         int depth = depth(poseStack);
-        Object previous = COLLECTOR.get();
-        COLLECTOR.set(collector);
+        Scene previous = enter(state, collector, null);
 
         try {
             legacy.octo$render(captured.blockEntity(), captured.partialTick(), poseStack, recording.buffers(),
                     game.light(state), game.noOverlay, captured.camera());
         } catch (Throwable e) {
-            Failures.rethrowIfFatal(e);
-
-            if (REPORTED.add(renderer.getClass())) {
-                LOG.warn("{} failed drawing the old way; what it drew before failing is shown: {}",
-                        renderer.getClass().getName(), Failures.describe(Failures.unwrap(e)));
-                OctoLog.detail(Failures.unwrap(e));
-            }
+            failed(renderer, e);
         } finally {
             balance(poseStack, depth);
-            COLLECTOR.set(previous);
+            leave(previous);
         }
 
         recording.submit(collector);
     }
 
     /** The frame's collector while an old renderer draws: the item renderer Octo carries submits into it. */
-    private static final ThreadLocal<Object> COLLECTOR = new ThreadLocal<>();
-
     public static Object collector() {
-        return COLLECTOR.get();
+        Scene scene = SCENE.get();
+        return scene == null ? null : scene.collector();
     }
 
     private static volatile java.lang.reflect.Field lastIndex;
 
     /** How deep the pose stack is: the index of its last pose, or -1 when that cannot be read. */
-    private static int depth(Object poseStack) {
+    public static int depth(Object poseStack) {
         try {
             java.lang.reflect.Field field = lastIndex;
 
@@ -123,7 +168,7 @@ public final class LegacyRenderers {
      * its pushes on the game's stack, and the frame ended the game with
      * "Pose stack not empty".
      */
-    private static void balance(Object poseStack, int depth) {
+    public static void balance(Object poseStack, int depth) {
         if (depth < 0) {
             return;
         }
@@ -143,8 +188,14 @@ public final class LegacyRenderers {
         }
     }
 
-    /** An entity renderer's {@code createRenderState()}: the game's plain entity state. */
+    /** An entity renderer's {@code createRenderState()}. */
     public static Object newEntityState(Object renderer) {
+        Drawing drawing = game(renderer).drawing;
+
+        if (drawing != null) {
+            return drawing.newEntityState(renderer);
+        }
+
         try {
             return Class.forName("net.minecraft.client.renderer.entity.state.EntityRenderState", true,
                     renderer.getClass().getClassLoader()).getConstructor().newInstance();
@@ -163,7 +214,8 @@ public final class LegacyRenderers {
      * recording buffers, at the pose the game has already moved to the
      * entity, and what it drew queued as custom geometry.
      */
-    public static void submitEntity(Object renderer, Object state, Object poseStack, Object collector) {
+    public static void submitEntity(Object renderer, Object state, Object poseStack, Object collector,
+            Object camera) {
         Captured captured = CAPTURED.get(state);
 
         if (captured == null || !(renderer instanceof LegacyEntityRenderer legacy)) {
@@ -171,25 +223,18 @@ public final class LegacyRenderers {
         }
 
         Game game = game(renderer);
-        Recording recording = new Recording(game);
+        Drawing.Recorder recording = game.record();
         int depth = depth(poseStack);
-        Object previous = COLLECTOR.get();
-        COLLECTOR.set(collector);
+        Scene previous = enter(state, collector, camera);
 
         try {
             legacy.octo$renderEntity(captured.blockEntity(), yaw(captured.blockEntity(), captured.partialTick()),
                     captured.partialTick(), poseStack, recording.buffers(), entityLight(state));
         } catch (Throwable e) {
-            Failures.rethrowIfFatal(e);
-
-            if (REPORTED.add(renderer.getClass())) {
-                LOG.warn("{} failed drawing the old way; what it drew before failing is shown: {}",
-                        renderer.getClass().getName(), Failures.describe(Failures.unwrap(e)));
-                OctoLog.detail(Failures.unwrap(e));
-            }
+            failed(renderer, e);
         } finally {
             balance(poseStack, depth);
-            COLLECTOR.set(previous);
+            leave(previous);
         }
 
         recording.submit(collector);
@@ -234,9 +279,21 @@ public final class LegacyRenderers {
         final Method setUv1;
         final Method setUv2;
         final Method setNormal;
+        /** The same over the game's own classes, where there is one for this game. */
+        final Drawing drawing;
 
         Game(ClassLoader loader) {
             this.loader = loader;
+            Drawing built = null;
+
+            try {
+                built = (Drawing) Class.forName("octo.game.client.OldRenderers", true, loader).getConstructor()
+                        .newInstance();
+            } catch (ReflectiveOperationException | LinkageError e) {
+                LOG.debug("old renderers are recorded by reflection: {}", e.toString());
+            }
+
+            drawing = built;
 
             try {
                 Class<?> state = type("net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState");
@@ -267,6 +324,10 @@ public final class LegacyRenderers {
 
         private Class<?> type(String name) throws ClassNotFoundException {
             return Class.forName(name, true, loader);
+        }
+
+        Drawing.Recorder record() {
+            return drawing != null ? drawing.record() : new Recording(this);
         }
 
         Object newState() {
@@ -321,7 +382,7 @@ public final class LegacyRenderers {
     }
 
     /** The buffers an old renderer draws into, and what it drew. */
-    private static final class Recording {
+    private static final class Recording implements Drawing.Recorder {
         private final Game game;
         private final Map<Object, Vertices> byType = new LinkedHashMap<>();
 
@@ -329,7 +390,8 @@ public final class LegacyRenderers {
             this.game = game;
         }
 
-        Object buffers() {
+        @Override
+        public Object buffers() {
             InvocationHandler handler = (proxy, method, arguments) -> {
                 if (method.getName().equals("getBuffer") && arguments != null && arguments.length == 1) {
                     Object type = arguments[0] == null ? game.fallbackType : arguments[0];
@@ -417,7 +479,8 @@ public final class LegacyRenderers {
             return Proxy.newProxyInstance(game.loader, new Class<?>[] { game.vertexConsumer }, handler);
         }
 
-        void submit(Object collector) {
+        @Override
+        public void submit(Object collector) {
             for (Map.Entry<Object, Vertices> entry : byType.entrySet()) {
                 Vertices vertices = entry.getValue();
 
