@@ -282,12 +282,56 @@ public final class MissingMemberTransformer implements Transformer {
             return bytes;
         }
 
+        try {
+            return rewritten(className, bytes, context, false);
+        } catch (IllegalStateException e) {
+            // Two stack frames at one place: all there was between two jump
+            // targets was a write to a field that is gone.
+            return rewritten(className, bytes, context, true);
+        }
+    }
+
+    private byte[] rewritten(String className, byte[] bytes, TransformContext context, boolean spaced) {
         ClassReader reader = new ClassReader(bytes);
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
-        Rewriter rewriter = new Rewriter(writer, context, className);
+        Rewriter rewriter = new Rewriter(spaced ? new SpacedFrames(writer) : writer, context, className);
         rewriter.declare(reader);
         reader.accept(rewriter, 0);
         return rewriter.changed ? writer.toByteArray() : bytes;
+    }
+
+    /** Puts an instruction that does nothing between frames that nothing is left between. */
+    private static final class SpacedFrames extends ClassVisitor {
+        SpacedFrames(ClassVisitor writer) {
+            super(Opcodes.ASM9, writer);
+        }
+
+        @Override
+        public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
+                String[] exceptions) {
+            org.objectweb.asm.tree.MethodNode code = new org.objectweb.asm.tree.MethodNode(Opcodes.ASM9, access, name,
+                    descriptor, signature, exceptions) {
+                @Override
+                public void visitEnd() {
+                    boolean framed = false;
+
+                    for (org.objectweb.asm.tree.AbstractInsnNode insn : instructions.toArray()) {
+                        if (insn instanceof org.objectweb.asm.tree.FrameNode) {
+                            if (framed) {
+                                instructions.insertBefore(insn, new org.objectweb.asm.tree.InsnNode(Opcodes.NOP));
+                            }
+
+                            framed = true;
+                        } else if (insn.getOpcode() >= 0) {
+                            framed = false;
+                        }
+                    }
+
+                    accept(SpacedFrames.this.cv);
+                }
+            };
+            return code;
+        }
     }
 
     /**

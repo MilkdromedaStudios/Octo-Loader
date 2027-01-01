@@ -74,14 +74,22 @@ public final class ClassRelinker implements Transformer {
      * Classes something of another name took over from, which neither rule can
      * tell: asked only when the first is absent and the second is there.
      */
-    private static final Map<String, String> SUCCESSORS = Map.of(
-            "net/minecraft/world/level/GameRules$Key", "net/minecraft/world/level/gamerules/GameRule",
-            "net/minecraft/world/level/gamerules/GameRules$Key", "net/minecraft/world/level/gamerules/GameRule",
-            "net/minecraft/util/random/WeightedRandomList", "net/minecraft/util/random/WeightedList",
-            "net/minecraft/util/random/SimpleWeightedRandomList", "net/minecraft/util/random/WeightedList",
-            "net/minecraft/util/random/SimpleWeightedRandomList$Builder",
-            "net/minecraft/util/random/WeightedList$Builder",
-            "net/minecraft/util/random/WeightedEntry$Wrapper", "net/minecraft/util/random/Weighted");
+    private static final Map<String, String> SUCCESSORS = Map.ofEntries(
+            Map.entry("net/minecraft/world/level/GameRules$Key", "net/minecraft/world/level/gamerules/GameRule"),
+            Map.entry("net/minecraft/world/level/gamerules/GameRules$Key",
+                    "net/minecraft/world/level/gamerules/GameRule"),
+            Map.entry("net/minecraft/util/random/WeightedRandomList", "net/minecraft/util/random/WeightedList"),
+            Map.entry("net/minecraft/util/random/SimpleWeightedRandomList",
+                    "net/minecraft/util/random/WeightedList"),
+            Map.entry("net/minecraft/util/random/SimpleWeightedRandomList$Builder",
+                    "net/minecraft/util/random/WeightedList$Builder"),
+            Map.entry("net/minecraft/util/random/WeightedEntry$Wrapper", "net/minecraft/util/random/Weighted"),
+            // A render type was of this class when it was put together of
+            // pieces, and nothing but the class above it is left.
+            Map.entry("net/minecraft/client/renderer/RenderType$CompositeRenderType",
+                    "net/minecraft/client/renderer/rendertype/RenderType"),
+            Map.entry("net/minecraft/client/renderer/rendertype/RenderType$CompositeRenderType",
+                    "net/minecraft/client/renderer/rendertype/RenderType"));
 
     private final Predicate<String> exists;
     private final Map<String, List<String>> bySimpleName;
@@ -151,6 +159,26 @@ public final class ClassRelinker implements Transformer {
         return context.mod() != null && context.mod().isFromAnotherVersion();
     }
 
+    /**
+     * Leaves out what an inner class and the one it was in have become where
+     * that is one class, or one already named: the JVM takes a class that says
+     * either for broken.
+     */
+    private static final class InnerClasses extends org.objectweb.asm.ClassVisitor {
+        private final java.util.Set<String> named = new java.util.HashSet<>();
+
+        InnerClasses(org.objectweb.asm.ClassVisitor writer) {
+            super(org.objectweb.asm.Opcodes.ASM9, writer);
+        }
+
+        @Override
+        public void visitInnerClass(String name, String outerName, String innerName, int access) {
+            if (!name.equals(outerName) && named.add(name)) {
+                super.visitInnerClass(name, outerName, innerName, access);
+            }
+        }
+    }
+
     @Override
     public byte[] transform(String className, byte[] bytes, TransformContext context) {
         boolean[] changed = { false };
@@ -171,7 +199,7 @@ public final class ClassRelinker implements Transformer {
 
         ClassReader reader = new ClassReader(bytes);
         ClassWriter writer = new ClassWriter(0);
-        reader.accept(new ClassRemapper(writer, remapper), 0);
+        reader.accept(new ClassRemapper(new InnerClasses(writer), remapper), 0);
         return changed[0] ? writer.toByteArray() : bytes;
     }
 

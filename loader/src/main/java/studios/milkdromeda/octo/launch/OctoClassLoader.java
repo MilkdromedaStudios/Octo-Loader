@@ -468,6 +468,13 @@ public final class OctoClassLoader extends URLClassLoader implements Probes.Stan
             byte[] provided = providedBytes(name.replace('.', '/'));
 
             if (provided != null) {
+                String internal = name.replace('.', '/');
+
+                // One the game had is one a mod may have mixed into.
+                if (internal.startsWith("net/minecraft/") || internal.startsWith("com/mojang/")) {
+                    provided = weave(provided, internal, TransformContext.of(null, this::classExists));
+                }
+
                 return defineClass(name, provided, 0, provided.length);
             }
 

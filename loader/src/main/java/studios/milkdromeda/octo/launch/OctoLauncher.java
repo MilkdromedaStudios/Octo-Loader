@@ -1052,7 +1052,8 @@ public final class OctoLauncher {
 
             if (context.side() == Side.CLIENT) {
                 classLoader.addGlobalTransformer(new LegacyRendererBridge());
-                classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.GlContextGuard());
+                classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.GlContextGuard(
+                        release != null));
             }
 
             sinceBridge.forEach(classLoader::addGlobalTransformer);

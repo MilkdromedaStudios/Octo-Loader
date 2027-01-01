@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
@@ -30,12 +31,36 @@ import studios.milkdromeda.octo.util.OctoLog;
  * state manager goes through a method of its own class that makes it only
  * when a context is current, and otherwise answers as a skipped call does —
  * nothing, zero, false or null — said once in the log.
+ *
+ * <p>Past 26.3 the state such calls set is kept for what old code draws next
+ * ({@code octo.game.client.OldState}), and those that only set it go there.
  */
 public final class GlContextGuard implements Transformer {
     private static final OctoLog LOG = OctoLog.of(GlContextGuard.class);
     private static final String REPORT = "studios/milkdromeda/octo/transform/GlContextGuard";
     private static final ByteScan NAMES_GL = new ByteScan(List.of("org/lwjgl/opengl/", "GlStateManager"));
     private static final java.util.Set<String> REPORTED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private static final String STATE = "octo/game/client/OldState";
+    private static final String MANAGER = "com/mojang/blaze3d/platform/GlStateManager";
+    /** What sets state only, by who is asked for it. */
+    private static final Set<String> SETS_STATE = Set.of("glEnable", "glDisable", "glFrontFace", "glCullFace",
+            "glDepthMask", "glDepthFunc", "glBlendFunc", "glBlendFuncSeparate", "glColorMask");
+    private static final Set<String> MANAGED = Set.of(
+            "_activeTexture", "_bindTexture", "_blendEquation", "_blendFunc", "_blendFuncSeparate", "_clear",
+            "_clearColor", "_clearDepth", "_colorMask", "_depthFunc", "_depthMask", "_disableBlend",
+            "_disableColorLogicOp", "_disableCull", "_disableDepthTest", "_disablePolygonOffset",
+            "_disableScissorTest", "_enableBlend", "_enableColorLogicOp", "_enableCull", "_enableDepthTest",
+            "_enablePolygonOffset", "_enableScissorTest", "_getError", "_glBindBuffer", "_glBindFramebuffer",
+            "_glBindVertexArray", "_glUseProgram", "_logicOp", "_pixelStore", "_polygonOffset", "_scissorBox",
+            "_texParameter", "_viewport");
+
+    /** Whether the state is kept for old drawing, rather than OpenGL's own. */
+    private final boolean kept;
+
+    public GlContextGuard(boolean kept) {
+        this.kept = kept;
+    }
 
     @Override
     public String name() {
@@ -70,6 +95,7 @@ public final class GlContextGuard implements Transformer {
 
         // One guarded method per GL method called, keyed by owner, name and descriptor.
         Map<String, String[]> guarded = new LinkedHashMap<>();
+        boolean[] rerouted = { false };
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
             @Override
@@ -85,12 +111,22 @@ public final class GlContextGuard implements Transformer {
                             return;
                         }
 
+                        if (kept && (owner.endsWith("/GlStateManager") ? MANAGED : SETS_STATE).contains(method)) {
+                            kept(owner.endsWith("/GlStateManager") ? MANAGER : STATE, method, methodDescriptor);
+                            return;
+                        }
+
                         String key = owner + "." + method + methodDescriptor;
                         String[] guard = guarded.computeIfAbsent(key, k -> new String[] {
                                 "octo$gl$" + guarded.size(), owner, method, methodDescriptor,
                                 String.valueOf(onInterface) });
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, className, guard[0], methodDescriptor,
                                 isInterface);
+                    }
+
+                    private void kept(String by, String method, String methodDescriptor) {
+                        rerouted[0] = true;
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, by, method, methodDescriptor, false);
                     }
                 };
             }
@@ -105,7 +141,7 @@ public final class GlContextGuard implements Transformer {
             }
         }, 0);
 
-        if (guarded.isEmpty()) {
+        if (guarded.isEmpty() && !rerouted[0]) {
             return bytes;
         }
 

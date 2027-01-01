@@ -70,4 +70,21 @@ public final class Hidden {
     private static <E extends Throwable> RuntimeException sneak(Throwable e) throws E {
         throw (E) e;
     }
+
+    /** Makes one with the constructor that takes as many values. */
+    @SuppressWarnings("unchecked")
+    public static <T> T make(Class<T> type, Object... values) {
+        try {
+            for (java.lang.reflect.Constructor<?> constructor : type.getDeclaredConstructors()) {
+                if (constructor.getParameterCount() == values.length) {
+                    constructor.setAccessible(true);
+                    return (T) constructor.newInstance(values);
+                }
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+
+        throw new IllegalStateException(type.getName() + " is not made of " + values.length + " values");
+    }
 }

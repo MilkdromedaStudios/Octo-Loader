@@ -67,18 +67,55 @@ public final class Textures {
     /** An atlas, which mods name by its texture as well as by what it is called. */
     @Instead("net/minecraft/client/resources/model/ModelManager.getAtlas")
     public static TextureAtlas atlas(ModelManager models, Identifier id) {
-        TextureAtlas[] found = new TextureAtlas[1];
+        TextureAtlas[] found = new TextureAtlas[2];
         Minecraft.getInstance().getAtlasManager().forEach((name, atlas) -> {
             if (name.equals(id) || atlas.location().equals(id)) {
                 found[0] = atlas;
             }
+
+            if (atlas.location().equals(TextureAtlas.LOCATION_BLOCKS)) {
+                found[1] = atlas;
+            }
         });
-        return found[0];
+        return found[0] == null ? found[1] : found[0];
+    }
+
+    @Instead(value = "net/minecraft/world/inventory/InventoryMenu.BLOCK_ATLAS", kind = Instead.Kind.READ)
+    public static Identifier blocks() {
+        return TextureAtlas.LOCATION_BLOCKS;
     }
 
     @Instead("net/minecraft/client/Minecraft.getTextureAtlas")
     public static Function<Identifier, TextureAtlasSprite> atlas(Minecraft minecraft, Identifier id) {
         return sprite -> atlas(minecraft.getModelManager(), id).getSprite(sprite);
+    }
+
+    /** What a texture is registered as; one that is not is, from here on. */
+    static Identifier id(AbstractTexture texture) {
+        for (Map.Entry<Identifier, AbstractTexture> added : ADDED.entrySet()) {
+            if (added.getValue() == texture) {
+                return added.getKey();
+            }
+        }
+
+        if (texture instanceof Shown shown && shown.id != null) {
+            return shown.id;
+        }
+
+        Identifier id = Identifier.fromNamespaceAndPath("octo", "texture/" + System.identityHashCode(texture));
+        register(Minecraft.getInstance().getTextureManager(), id, texture);
+        return id;
+    }
+
+    @Instead("net/minecraft/client/renderer/texture/TextureManager.getTexture")
+    public static AbstractTexture texture(TextureManager textures, Identifier id) {
+        AbstractTexture texture = texture(textures.getTexture(id));
+
+        if (texture instanceof Shown shown) {
+            shown.id = id;
+        }
+
+        return texture;
     }
 
     @Converts
@@ -88,6 +125,8 @@ public final class Textures {
 
     /** One of the game's own, for a mod that asks for it. */
     private static final class Shown extends AbstractTexture {
+        private Identifier id;
+
         Shown(TextureHandle handle) {
             this.textureView = handle.textureView();
             this.texture = handle instanceof TextureResources resources ? resources.texture()

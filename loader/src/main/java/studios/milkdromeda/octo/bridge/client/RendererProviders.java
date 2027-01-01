@@ -82,6 +82,51 @@ public final class RendererProviders {
         }
     }
 
+    /**
+     * Called when a renderer failed on a mob in view, which ended the game.
+     *
+     * <p>A mod's is given up on, and what stands in for it draws the mob from
+     * the next frame on; the game's own failing on the game's own mobs is not
+     * Octo's to hide.
+     *
+     * @return whether the game can go on
+     */
+    public static boolean failed(Object state, Object pose, int depth, Object dispatcher, Throwable error) {
+        Throwable cause = error;
+
+        while (cause.getCause() != null && cause.getClass().getName().equals("net.minecraft.ReportedException")) {
+            cause = cause.getCause();
+        }
+
+        Failures.rethrowIfFatal(cause);
+
+        try {
+            Object type = state.getClass().getField("entityType").get(state);
+            java.lang.reflect.Field table = dispatcher.getClass().getDeclaredField("renderers");
+            table.setAccessible(true);
+            Object own = ((java.util.Map<?, ?>) table.get(dispatcher)).get(type);
+
+            if (own == null || own.getClass().getName().startsWith("net.minecraft.") && !PENDING.contains(type)) {
+                return false;
+            }
+
+            if (!PENDING.add(type)) {
+                // What stood in for it cannot draw it either.
+                STAND_INS.put(type, NONE);
+            }
+
+            if (REPORTED.add(type + " drawn")) {
+                LOG.warn("{} could not be drawn by {}: {}", type, own.getClass().getName(), Failures.describe(cause));
+                OctoLog.detail(cause);
+            }
+
+            LegacyRenderers.balance(pose, depth);
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return false;
+        }
+    }
+
     private static Object standInFor(Object entity, Object dispatcher) throws ReflectiveOperationException {
         ClassLoader loader = entity.getClass().getClassLoader();
         Class<?> base = Class.forName("net.minecraft.client.renderer.entity.EntityRenderer", false, loader);
@@ -96,7 +141,7 @@ public final class RendererProviders {
 
             for (Object candidate : renderers.values()) {
                 if (candidate != null && candidate.getClass().getName().startsWith("net.minecraft.")
-                        && entityClassOf(candidate.getClass(), base) == type) {
+                        && typeArgument(candidate.getClass(), base) == type) {
                     // The mob's own renderer before one of its variants':
                     // ZombieRenderer for a Zombie, not the husk's.
                     if (candidate.getClass().getSimpleName().equals(type.getSimpleName() + "Renderer")) {
@@ -190,7 +235,19 @@ public final class RendererProviders {
                     state = null;
                 }
 
-                if (livingState.isInstance(state)) {
+                // One that keeps the entity beside its state makes none of its
+                // own; what it is given is made for it.
+                if (!livingState.isInstance(state) && Class.forName("net.minecraft.client.renderer.entity.EntityRenderer", false,
+                        loader).isInstance(renderer)) {
+                    try {
+                        state = LegacyRenderers.newEntityState(renderer);
+                    } catch (RuntimeException | LinkageError e) {
+                        LOG.warn("{}'s renderer has no state: {}", entry.getKey(), Failures.describe(Failures.unwrap(e)));
+                    }
+                }
+
+                // With no model at all it would stop the game at the first one.
+                if (livingState.isInstance(state) && living.getMethod("getModel").invoke(renderer) != null) {
                     continue;
                 }
 
@@ -213,11 +270,11 @@ public final class RendererProviders {
     }
 
     /**
-     * The entity class a renderer class is declared to draw: the first type
-     * argument it gives {@code EntityRenderer}, followed through its
-     * superclasses. {@code null} when its declaration cannot be read.
+     * The first type argument a class gives one it extends, followed through
+     * its superclasses: of a renderer, the entity class it is declared to
+     * draw. {@code null} when its declaration cannot be read.
      */
-    static Class<?> entityClassOf(Class<?> renderer, Class<?> base) {
+    public static Class<?> typeArgument(Class<?> renderer, Class<?> base) {
         try {
             java.util.Map<java.lang.reflect.TypeVariable<?>, java.lang.reflect.Type> bound = new java.util.HashMap<>();
 

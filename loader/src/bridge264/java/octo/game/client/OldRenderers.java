@@ -12,6 +12,7 @@ import java.util.function.Consumer;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.OrderedSubmitNodeCollector;
@@ -38,6 +39,7 @@ import octo.game.Hidden;
 import octo.game.util.Above;
 import studios.milkdromeda.octo.bridge.client.Drawing;
 import studios.milkdromeda.octo.bridge.client.LegacyRenderers;
+import studios.milkdromeda.octo.bridge.client.RendererProviders;
 import studios.milkdromeda.octo.transform.bridge.Asks;
 import studios.milkdromeda.octo.transform.bridge.Instead;
 import studios.milkdromeda.octo.transform.bridge.Overridden;
@@ -135,6 +137,10 @@ public final class OldRenderers implements Drawing {
 
     @Override
     public Object newEntityState(Object renderer) {
+        if (renderer instanceof LivingEntityRenderer living) {
+            OldMobs.settle(living);
+        }
+
         return make(constructor((EntityRenderer) renderer));
     }
 
@@ -155,12 +161,14 @@ public final class OldRenderers implements Drawing {
 
                 if (living.getModel() != null) {
                     wanted = narrower(wanted, taken(living.getModel().getClass(), "setupAnim", 1, 0));
+                    wanted = narrower(wanted, declared(living.getModel().getClass(), EntityModel.class));
                 }
 
                 List<RenderLayer> layers = Hidden.read(LivingEntityRenderer.class, "layers", living);
 
                 for (RenderLayer layer : layers) {
                     wanted = narrower(wanted, taken(layer.getClass(), "submit", 6, 3));
+                    wanted = narrower(wanted, declared(layer.getClass(), RenderLayer.class));
                 }
             }
 
@@ -178,6 +186,18 @@ public final class OldRenderers implements Drawing {
 
     private static Class<?> narrower(Class<?> one, Class<?> other) {
         return other != null && one.isAssignableFrom(other) ? other : one;
+    }
+
+    /** The state the nearest of the game's own classes says it is of, where none of its methods does. */
+    private static Class<?> declared(Class<?> type, Class<?> base) {
+        Class<?> at = type;
+
+        while (at != null && !at.getName().startsWith("net.minecraft.")) {
+            at = at.getSuperclass();
+        }
+
+        Class<?> state = at == null || at == base ? null : RendererProviders.typeArgument(at, base);
+        return state != null && EntityRenderState.class.isAssignableFrom(state) ? state : null;
     }
 
     /** The type the nearest of the game's own classes takes in a method, past the bridge of the same name. */
