@@ -1054,6 +1054,7 @@ public final class OctoClassLoader extends URLClassLoader implements Probes.Stan
 
     /** The bridged release, on a game past it. */
     private BridgeRelease bridgeRelease;
+    private volatile boolean worldRescue;
 
     /** Takes a provided class from that release's shape to the game's. */
     private volatile Transformer providedRepair;
@@ -1083,12 +1084,37 @@ public final class OctoClassLoader extends URLClassLoader implements Probes.Stan
         }
     }
 
+    /**
+     * Provides what looks after saved worlds to a game past the bridged
+     * release whose mods need no bridge, or that has none.
+     *
+     * @return the names of those classes
+     */
+    public List<String> installWorldRescue() {
+        this.worldRescue = true;
+        existence.clear();
+        ClassLoader parent = getParent();
+
+        try (InputStream in = parent == null ? null : parent.getResourceAsStream(PROVIDED_SINCE + "index.txt")) {
+            return in == null ? List.of()
+                    : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).lines()
+                            .filter(OctoClassLoader::isWorldRescue).toList();
+        } catch (IOException e) {
+            return List.of();
+        }
+    }
+
+    private static boolean isWorldRescue(String internalName) {
+        return internalName.startsWith("octo/game/world/") || internalName.equals("octo/game/Hidden");
+    }
+
     /** The class file of a provided class, or {@code null} when Octo provides no class of this name. */
     public byte[] providedBytes(String internalName) {
         BridgeRelease release = bridgeRelease;
 
         if (release == null) {
-            return providedResource(PROVIDED, internalName);
+            return worldRescue && isWorldRescue(internalName) ? providedResource(PROVIDED_SINCE, internalName)
+                    : providedResource(PROVIDED, internalName);
         }
 
         byte[] ready = providedReady.get(internalName);

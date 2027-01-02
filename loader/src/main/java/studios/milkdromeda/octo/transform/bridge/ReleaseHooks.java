@@ -58,8 +58,10 @@ public final class ReleaseHooks implements Transformer {
         new ClassReader(bytes).accept(node, 0);
         Map<String, List<GameBridges.Ask>> asked = bridges.asked(className);
         Set<String> opened = bridges.opened(className);
+        Map<String, GameBridges.Bridge> wrapped = bridges.wrapped(className);
         Set<String> missing = new LinkedHashSet<>(asked.keySet());
         missing.addAll(opened);
+        missing.addAll(wrapped.keySet());
 
         for (MethodNode method : node.methods) {
             if (method.instructions.size() > 0) {
@@ -79,6 +81,10 @@ public final class ReleaseHooks implements Transformer {
 
                     missing.remove(method.name + method.desc);
                 }
+            }
+
+            if (method.name.equals("<clinit>") && !wrapped.isEmpty()) {
+                wrap(method, className, wrapped, missing);
             }
 
             if (opened.contains(method.name)) {
@@ -101,6 +107,20 @@ public final class ReleaseHooks implements Transformer {
         ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
         node.accept(writer);
         return writer.toByteArray();
+    }
+
+    /** {@code FIELD = bridge(value)}, where the game says {@code FIELD = value}. */
+    private static void wrap(MethodNode method, String className, Map<String, GameBridges.Bridge> wrapped,
+            Set<String> missing) {
+        for (AbstractInsnNode at : method.instructions.toArray()) {
+            if (at instanceof org.objectweb.asm.tree.FieldInsnNode field && at.getOpcode() == Opcodes.PUTSTATIC
+                    && field.owner.equals(className) && wrapped.containsKey(field.name)) {
+                GameBridges.Bridge bridge = wrapped.get(field.name);
+                method.instructions.insertBefore(at, new MethodInsnNode(Opcodes.INVOKESTATIC, bridge.owner(),
+                        bridge.name(), bridge.descriptor(), bridge.onInterface()));
+                missing.remove(field.name);
+            }
+        }
     }
 
     /** {@code argument = bridge(arguments...)}, first thing. */

@@ -43,6 +43,34 @@ public final class DataMigration {
         return ingredients(named(result(recipe)));
     }
 
+    /** What a recipe's name is handed on under, to a serializer that reads JSON itself. */
+    public static final String RECIPE_ID = "octo:id";
+    /** What its file held, as text. */
+    public static final String RECIPE_JSON = "octo:json";
+
+    /**
+     * A recipe from a mod made for a Minecraft before 1.21, by where it was:
+     * one of the mod's own kinds is given what the file held and what it is
+     * called as well, for a serializer that wants exactly those.
+     */
+    static JsonElement oldRecipe(JsonElement recipe, String id, Predicate<String> modLoaded) {
+        JsonElement now = recipe(recipe, modLoaded);
+        String type = recipe instanceof JsonObject object ? string(object.get("type")) : null;
+
+        if (now instanceof JsonObject object && type != null && type.indexOf(':') >= 0
+                && !type.startsWith("minecraft:")) {
+            object.addProperty(RECIPE_ID, id);
+            object.addProperty(RECIPE_JSON, recipe.toString());
+        }
+
+        return now;
+    }
+
+    /** An item and how many, as it was written in a recipe until 1.20.5. */
+    public static JsonElement stack(JsonObject json) {
+        return LootMigration.stack((JsonObject) named(json));
+    }
+
     /** Items the game has since named otherwise. */
     private static final Map<String, String> ITEMS = Map.of(
             "minecraft:grass", "minecraft:short_grass",
@@ -57,7 +85,7 @@ public final class DataMigration {
     }
 
     /** The names of things this game calls something else, wherever they stand by themselves. */
-    static JsonElement named(JsonElement json) {
+    public static JsonElement named(JsonElement json) {
         if (!newLoot) {
             return json;
         }

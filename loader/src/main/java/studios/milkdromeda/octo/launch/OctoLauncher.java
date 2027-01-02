@@ -352,6 +352,10 @@ public final class OctoLauncher {
         apiLibraries.forEach(classLoader::addLibrary);
         older.attachRest(classLoader);
 
+        if (!mods.isEmpty()) {
+            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.SideOnly(context.side()));
+        }
+
         // Past the release Octo bridges from, everything carried for older
         // mods is taken on from it, and the loader API they get with it.
         if (mods.stream().anyMatch(LoadedMod::isFromAnotherVersion)) {
@@ -975,6 +979,12 @@ public final class OctoLauncher {
         // Whatever the mods, and with none: the world guard is what keeps a
         // world whole when the mod set it was saved with is not all there.
         classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.WorldGuardHooks());
+
+        if (bridge == null && MappingProvider.isPastBridge(context.minecraftVersion())) {
+            classLoader.addGlobalTransformer(new ReleaseHooks(GameBridges.read(classLoader.installWorldRescue(),
+                    classLoader::providedBytes)));
+        }
+
         // The call a block got as an entity's fall stopped on it, gone in 26.x:
         // Create's millstone and basin take dropped items there. Only a mod
         // from an older Minecraft overrides it.

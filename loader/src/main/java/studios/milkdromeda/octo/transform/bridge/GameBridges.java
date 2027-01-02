@@ -7,6 +7,7 @@ import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.commons.Method;
+import studios.milkdromeda.octo.mod.version.Version;
 import studios.milkdromeda.octo.util.OctoLog;
 
 import java.util.ArrayList;
@@ -67,9 +68,12 @@ public final class GameBridges {
     private final Map<String, List<OldForm>> oldForms = new HashMap<>();
     private final Map<String, Map<String, List<Ask>>> asked = new HashMap<>();
     private final Map<String, java.util.Set<String>> opened = new HashMap<>();
+    private final Map<String, Map<String, Bridge>> wrapped = new HashMap<>();
     private final Map<String, Bridge> reads = new HashMap<>();
     /** The fields and calls whose names mean something else now. */
     private final java.util.Set<String> renamed = new java.util.HashSet<>();
+    /** The calls answered only for mods from before some version. */
+    private final Map<String, Dated> dated = new HashMap<>();
     private final Map<String, Bridge> writes = new HashMap<>();
     private final Map<String, List<Bridge>> conversions = new HashMap<>();
     private final Map<String, Bridge> supplies = new HashMap<>();
@@ -174,9 +178,23 @@ public final class GameBridges {
         return opened.getOrDefault(className, java.util.Set.of());
     }
 
+    /** What each constant of a game class passes through as it is set, by the field's name. */
+    public Map<String, Bridge> wrapped(String className) {
+        return wrapped.getOrDefault(className, Map.of());
+    }
+
     /** The game classes that are changed themselves. */
     public boolean changes(String className) {
-        return asked.containsKey(className) || opened.containsKey(className);
+        return asked.containsKey(className) || opened.containsKey(className) || wrapped.containsKey(className);
+    }
+
+    /** What answers a call for a mod made for {@code builtFor} whatever the game has, or {@code null}. */
+    public Bridge before(Version builtFor, String owner, String name, String descriptor) {
+        Dated bridge = dated.get(owner + "." + name + descriptor);
+        return bridge != null && builtFor.compareTo(bridge.version()) < 0 ? bridge.bridge() : null;
+    }
+
+    private record Dated(Version version, Bridge bridge) {
     }
 
     /** Whether the game's member of this name is not the one an older mod means by it. */
@@ -299,6 +317,16 @@ public final class GameBridges {
                             };
                         } else if (annotation.equals(Type.getDescriptor(Instead.class))) {
                             return instead(bridge);
+                        } else if (annotation.equals(Type.getDescriptor(Wraps.class))) {
+                            return new Values() {
+                                @Override
+                                public void visitEnd() {
+                                    String field = one("value");
+                                    int dot = field.lastIndexOf('.');
+                                    wrapped.computeIfAbsent(field.substring(0, dot), key -> new HashMap<>())
+                                            .put(field.substring(dot + 1), bridge);
+                                }
+                            };
                         } else if (annotation.equals(Type.getDescriptor(Asks.class))) {
                             return new Values() {
                                 @Override
@@ -358,6 +386,7 @@ public final class GameBridges {
             private String kind = Instead.Kind.CALL.name();
             private String descriptor = "";
             private boolean always;
+            private String before = "";
 
             @Override
             public void visit(String name, Object value) {
@@ -365,6 +394,8 @@ public final class GameBridges {
                     descriptor = value.toString();
                 } else if (name.equals("always")) {
                     always = Boolean.TRUE.equals(value);
+                } else if (name.equals("before")) {
+                    before = value.toString();
                 }
             }
 
@@ -386,6 +417,12 @@ public final class GameBridges {
             @Override
             public void visitEnd() {
                 for (String member : members) {
+                    if (!before.isEmpty()) {
+                        dated.put(member + (descriptor.isEmpty() ? bridge.descriptor() : descriptor),
+                                new Dated(Version.parse(before), bridge));
+                        continue;
+                    }
+
                     record(bridge, member, Instead.Kind.valueOf(kind), descriptor);
 
                     if (always) {

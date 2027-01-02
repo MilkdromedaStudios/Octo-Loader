@@ -35,8 +35,8 @@ final class WorldsPage implements App.Page {
         view.setBorder(BorderFactory.createEmptyBorder(22, 24, 0, 24));
         JPanel head = Widgets.stack(4);
         head.add(Widgets.heading("Worlds"));
-        head.add(Widgets.line("Octo backs a world up by itself when its mods change or go missing, and keeps chunks "
-                + "it cannot read exactly as they were.", Style.font(Font.PLAIN, 13f), Style.MUTED));
+        head.add(Widgets.line("Octo backs a world up by itself when its mods change or go missing, and keeps what "
+                + "it cannot read until it can.", Style.font(Font.PLAIN, 13f), Style.MUTED));
         view.add(head, BorderLayout.NORTH);
 
         JPanel split = Widgets.clear(new BorderLayout(18, 0));
@@ -167,7 +167,7 @@ final class WorldsPage implements App.Page {
             JPanel words = Widgets.stack(6);
             words.add(Widgets.line("Octo is protecting this world", Style.font(Font.BOLD, 14f), Style.TEXT));
             words.add(Widgets.paragraph("It uses content from " + String.join(", ", world.missingMods())
-                    + ", which is not installed now. Chunks with it are kept exactly as they were: put the mod back "
+                    + ", which is not installed now. What is there of it is kept: put the mod back "
                     + "and everything returns. Removed it on purpose? Accept the removal and its content is dropped.",
                     13f, Style.MUTED, 0));
             JPanel accept = Widgets.flow(8, 8);
