@@ -105,7 +105,7 @@ public final class MappingProvider {
      */
     public Optional<MappingSet> toCurrent(MappingNamespace namespace, String version) {
         String release = version == null || version.isBlank() ? LATEST_INTERMEDIARY : version;
-        String key = namespace + "-" + release + "-to-mojang-" + LATEST_INTERMEDIARY + "-v3";
+        String key = namespace + "-" + release + "-to-mojang-" + LATEST_INTERMEDIARY + "-v4";
         return composed.computeIfAbsent(key, ignored -> compose(namespace, release, key));
     }
 
@@ -123,12 +123,13 @@ public final class MappingProvider {
         }
 
         long started = System.nanoTime();
-        Optional<MappingSet> built = switch (namespace) {
+        Optional<MappingSet> translated = switch (namespace) {
             case INTERMEDIARY -> intermediaryToCurrent(release);
             case MOJANG -> mojangToCurrent(release);
             case SRG -> srgToCurrent(release);
             default -> Optional.empty();
         };
+        Optional<MappingSet> built = translated.map(set -> set.landing(remadeSince(release)));
 
         built.ifPresent(set -> {
             LOG.info("built mappings {} in {} ms: {}", key, (System.nanoTime() - started) / 1_000_000, set);
@@ -154,7 +155,7 @@ public final class MappingProvider {
      * second kind of name is exactly the class a rebuilt mod is asking for.
      */
     public Optional<MappingSet> obfuscatedToCurrent(String release) {
-        String key = "official-" + release + "-to-mojang-" + LATEST_INTERMEDIARY;
+        String key = "official-" + release + "-to-mojang-" + LATEST_INTERMEDIARY + "-v2";
         return composed.computeIfAbsent(key, ignored -> {
             Path file = cache.resolve(key + ".octomap");
 
@@ -336,7 +337,23 @@ public final class MappingProvider {
 
     // ------------------------------------------------------------- composing
 
+    /**
+     * Classes the tables carry on under another name that are something else
+     * altogether since: the screen that drew the effects beside an inventory
+     * is now only what draws them, and a mod's screen cannot be one. They
+     * keep the name they had, which Octo has a class for.
+     */
+    private static Map<String, String> remadeSince(String release) {
+        String screens = "net/minecraft/client/gui/screens/inventory/";
+        return Version.parse(release).compareTo(Version.parse("1.21.2")) < 0
+                ? Map.of(screens + "EffectsInInventory", screens + "EffectRenderingInventoryScreen") : Map.of();
+    }
+
     private Optional<MappingSet> officialToCurrent(String release) {
+        return officialThrough(release).map(set -> set.landing(remadeSince(release)));
+    }
+
+    private Optional<MappingSet> officialThrough(String release) {
         Optional<NameTable> official = mojang(release);
         Optional<NameTable> pivot = intermediary(release);
         Optional<Map<String, Map<String, String>>> latest = intermediaryToMojang(LATEST_INTERMEDIARY);

@@ -67,7 +67,20 @@ public final class Items {
 
     @Instead("net/minecraft/world/item/SpawnEggItem.<init>")
     public static SpawnEggItem egg(EntityType<?> type, int background, int highlight, Item.Properties properties) {
-        return new SpawnEggItem(spawnEgg(properties, type));
+        return colored(new SpawnEggItem(spawnEgg(properties, type)), background, highlight);
+    }
+
+    /** What an egg and its spots were painted in, which the item itself knew. */
+    private static final java.util.Map<Item, int[]> EGGS = new com.google.common.collect.MapMaker().weakKeys().makeMap();
+
+    public static <T extends Item> T colored(T egg, int background, int highlight) {
+        EGGS.put(egg, new int[] { background, highlight });
+        return egg;
+    }
+
+    /** Both colours; for an egg that named none, the plain ones of a hen's. */
+    public static int[] eggColors(Item egg) {
+        return EGGS.getOrDefault(egg, new int[] { 0xDFCE9B, 0xA89A6B });
     }
 
     @Instead("net/minecraft/world/item/SpawnEggItem.getType")

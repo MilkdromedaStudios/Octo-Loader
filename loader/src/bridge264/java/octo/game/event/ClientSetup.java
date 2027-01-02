@@ -81,7 +81,15 @@ public final class ClientSetup {
             return null;
         }
 
-        octo.game.client.OldExtensions.collect();
+        try {
+            octo.game.client.OldExtensions.collect();
+        } catch (Throwable e) {
+            studios.milkdromeda.octo.util.Failures.rethrowIfFatal(e);
+            LOG.warn("what mods' items and blocks say of how they show is not known: {}",
+                    studios.milkdromeda.octo.util.Failures.describe(e));
+            OctoLog.detail(e);
+        }
+
         ReloadableResourceManager theirs = new ReloadableResourceManager(PackType.CLIENT_RESOURCES);
         Events.toMods(EVENT + "RegisterClientReloadListenersEvent", theirs);
         List<PreparableReloadListener> added = ModListener.all(

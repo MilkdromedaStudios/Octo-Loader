@@ -36,6 +36,26 @@ class DataMigrationTest {
     }
 
     @Test
+    @DisplayName("what a ban lets through is blocks, which the mod reads itself")
+    void blocksAreKept() {
+        String ban = "{'type':'aether:block_placement_ban','bypass':{'tag':'aether:allowed_flammables'},"
+                + "'ingredient':{'block':'minecraft:fire'}}";
+        assertEquals(json(ban), migrate(ban));
+    }
+
+    @Test
+    @DisplayName("a killing blow asks for a set of damage kinds and an entity by its questions")
+    void killingBlow() {
+        JsonElement now = LootMigration.advancement(json("{'criteria':{'hammer':{'trigger':"
+                + "'minecraft:player_killed_entity','conditions':{'killing_blow':{'direct_entity':"
+                + "{'type':'aether:hammer_projectile'},'tags':[{'expected':true,'id':'minecraft:is_projectile'}]}}}}}")
+                .getAsJsonObject());
+        assertEquals(json("{'criteria':{'hammer':{'trigger':'minecraft:player_killed_entity','conditions':"
+                + "{'killing_blow':{'direct_entity':{'minecraft:entity_type':'aether:hammer_projectile'},"
+                + "'tags':[{'expected':true,'id':'#minecraft:is_projectile'}]}}}}}"), now);
+    }
+
+    @Test
     @DisplayName("objects that are not plain ingredients are left as they are")
     void otherObjectsAreKept() {
         String stack = "{'result':{'item':'minecraft:stone','count':2}}";

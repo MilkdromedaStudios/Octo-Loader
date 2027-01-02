@@ -1,6 +1,7 @@
 package studios.milkdromeda.octo.bridge;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Predicate;
 
 import com.google.gson.JsonArray;
@@ -392,6 +393,9 @@ public final class DataMigration {
         return out;
     }
 
+    /** What asks about blocks rather than items, which mods read themselves: The Aether's placement bans. */
+    private static final Set<String> BLOCKS = Set.of("bypass");
+
     static JsonElement ingredients(JsonElement element) {
         if (element instanceof JsonObject object) {
             if (object.size() == 1 && object.get("item") instanceof JsonPrimitive item && item.isString()) {
@@ -411,7 +415,8 @@ public final class DataMigration {
             JsonObject out = new JsonObject();
 
             for (Map.Entry<String, JsonElement> entry : object.entrySet()) {
-                out.add(entry.getKey(), ingredients(entry.getValue()));
+                out.add(entry.getKey(), BLOCKS.contains(entry.getKey()) ? entry.getValue()
+                        : ingredients(entry.getValue()));
             }
 
             return out;

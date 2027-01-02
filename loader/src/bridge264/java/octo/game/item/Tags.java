@@ -245,6 +245,13 @@ public final class Tags {
         return out;
     }
 
+    /** From 1.20.5: named whole, or the one above would stand in for it, as what it gives is a tag too. */
+    @Instead(value = "net/minecraft/nbt/NbtUtils.writeBlockPos",
+            descriptor = "(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/nbt/Tag;")
+    public static net.minecraft.nbt.Tag numbers(net.minecraft.core.BlockPos pos) {
+        return new net.minecraft.nbt.IntArrayTag(new int[] { pos.getX(), pos.getY(), pos.getZ() });
+    }
+
     @Instead("net/minecraft/nbt/NbtUtils.readBlockPos")
     public static net.minecraft.core.BlockPos pos(CompoundTag tag) {
         return new net.minecraft.core.BlockPos(tag.getIntOr("X", 0), tag.getIntOr("Y", 0), tag.getIntOr("Z", 0));

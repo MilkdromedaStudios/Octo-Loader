@@ -21,6 +21,7 @@ public class DeferredSpawnEggItem extends SpawnEggItem {
             int highlightColor, Item.Properties properties) {
         super(Items.spawnsLater(properties, type));
         this.type = type;
+        Items.colored(this, backgroundColor, highlightColor);
     }
 
     public EntityType<?> getType(ItemStack stack) {

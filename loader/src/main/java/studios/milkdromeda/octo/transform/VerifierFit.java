@@ -10,6 +10,7 @@ import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.FrameNode;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
@@ -78,7 +79,7 @@ public final class VerifierFit implements Transformer {
     @Override
     public byte[] transform(String className, byte[] bytes, TransformContext context) {
         ClassNode node = new ClassNode();
-        new ClassReader(bytes).accept(node, 0);
+        new ClassReader(bytes).accept(node, ClassReader.EXPAND_FRAMES);
 
         if ((node.version & 0xFFFF) < Opcodes.V1_7) {
             // Before stack map frames the verifier infers types itself, and
@@ -130,6 +131,11 @@ public final class VerifierFit implements Transformer {
                 continue;
             }
 
+            if (instruction instanceof FrameNode written) {
+                casts += meet(written, frame);
+                continue;
+            }
+
             int top = frame.getStackSize() - 1;
 
             switch (instruction.getOpcode()) {
@@ -153,6 +159,40 @@ public final class VerifierFit implements Transformer {
         }
 
         return casts;
+    }
+
+    /**
+     * What two branches have in common where they meet, where that is no
+     * longer what the class says: a {@code ChestBoatModel} or a
+     * {@code BoatModel} made a {@code ListModel}, which neither is now, and
+     * the Aether's boats failed on it before drawing anything. What is then
+     * handed on as one is cast where it is, as any other value.
+     */
+    private int meet(FrameNode written, Frame<BasicValue> frame) {
+        int changed = 0;
+
+        for (int i = 0, slot = 0; written.local != null && i < written.local.size()
+                && slot < frame.getLocals(); i++) {
+            Object type = written.local.get(i);
+            changed += meet(written.local, i, frame.getLocal(slot));
+            slot += type == Opcodes.LONG || type == Opcodes.DOUBLE ? 2 : 1;
+        }
+
+        for (int i = 0; written.stack != null && i < written.stack.size() && i < frame.getStackSize(); i++) {
+            changed += meet(written.stack, i, frame.getStack(i));
+        }
+
+        return changed;
+    }
+
+    private int meet(List<Object> types, int at, BasicValue value) {
+        if (!(types.get(at) instanceof String type) || type.startsWith("[")
+                || !misfits(value, Type.getObjectType(type))) {
+            return 0;
+        }
+
+        types.set(at, value.getType().getInternalName());
+        return 1;
     }
 
     private int castTop(MethodNode method, AbstractInsnNode at, Frame<BasicValue> frame, int slot, Type wanted) {

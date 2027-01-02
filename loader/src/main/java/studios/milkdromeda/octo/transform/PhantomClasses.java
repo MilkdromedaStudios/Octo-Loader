@@ -353,6 +353,22 @@ public final class PhantomClasses {
                     }
 
                     /**
+                     * A method or a constructor handed on by name is a call
+                     * as much as one made here: {@code BedRenderer::createHeadLayer}
+                     * named a class nothing had planned for, and one such
+                     * reference took the whole of the Aether's renderers, and
+                     * every other layer it registers, with it.
+                     */
+                    private void noteReference(Handle handle) {
+                        if (handle.getTag() >= Opcodes.H_INVOKEVIRTUAL) {
+                            visitMethodInsn(handle.getTag() == Opcodes.H_INVOKESTATIC ? Opcodes.INVOKESTATIC
+                                    : handle.getTag() == Opcodes.H_INVOKEINTERFACE ? Opcodes.INVOKEINTERFACE
+                                    : Opcodes.INVOKEVIRTUAL, handle.getOwner(), handle.getName(), handle.getDesc(),
+                                    handle.isInterface());
+                        }
+                    }
+
+                    /**
                      * A lambda for a missing type makes that type an interface
                      * with the lambda's method: LambdaMetafactory refuses a
                      * class, and Jade's HudRenderCallback lambda, a type
@@ -362,6 +378,12 @@ public final class PhantomClasses {
                     @Override
                     public void visitInvokeDynamicInsn(String name, String descriptor, Handle bootstrap,
                             Object... arguments) {
+                        for (Object argument : arguments) {
+                            if (argument instanceof Handle handle) {
+                                noteReference(handle);
+                            }
+                        }
+
                         Type made = Type.getReturnType(descriptor);
 
                         if (!bootstrap.getOwner().equals("java/lang/invoke/LambdaMetafactory")

@@ -80,6 +80,10 @@ public final class ClassRelinker implements Transformer {
             Map.entry("net/minecraft/world/level/GameRules$Key", "net/minecraft/world/level/gamerules/GameRule"),
             Map.entry("net/minecraft/world/level/gamerules/GameRules$Key",
                     "net/minecraft/world/level/gamerules/GameRule"),
+            Map.entry("net/minecraft/world/level/GameRules$Category",
+                    "net/minecraft/world/level/gamerules/GameRuleCategory"),
+            Map.entry("net/minecraft/world/level/gamerules/GameRules$Category",
+                    "net/minecraft/world/level/gamerules/GameRuleCategory"),
             Map.entry("net/minecraft/util/random/WeightedRandomList", "net/minecraft/util/random/WeightedList"),
             Map.entry("net/minecraft/util/random/SimpleWeightedRandomList",
                     "net/minecraft/util/random/WeightedList"),
@@ -106,6 +110,12 @@ public final class ClassRelinker implements Transformer {
             Map.entry("net/minecraft/world/level/block/GlassBlock", BLOCKS + "TransparentBlock"),
             Map.entry("net/minecraft/world/level/block/AbstractGlassBlock", BLOCKS + "TransparentBlock"),
             Map.entry("net/minecraft/world/entity/monster/EnderMan", "net/minecraft/world/entity/monster/Enderman"),
+            Map.entry("net/minecraft/world/entity/player/PlayerSkin$Model",
+                    "net/minecraft/world/entity/player/PlayerModelType"),
+            Map.entry("net/minecraft/client/resources/PlayerSkin$Model",
+                    "net/minecraft/world/entity/player/PlayerModelType"),
+            Map.entry("net/minecraft/client/renderer/blockentity/SignRenderer",
+                    "net/minecraft/client/renderer/blockentity/StandingSignRenderer"),
             // A render type was of this class when it was put together of
             // pieces, and nothing but the class above it is left.
             Map.entry("net/minecraft/client/renderer/RenderType$CompositeRenderType",

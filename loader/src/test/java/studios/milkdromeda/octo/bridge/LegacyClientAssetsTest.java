@@ -54,4 +54,16 @@ class LegacyClientAssetsTest {
         Map<String, String> nothingToDo = Map.of("item.create.wrench", "Wrench");
         assertSame(nothingToDo, LegacyClientAssets.withBlockItemNames(nothingToDo));
     }
+
+    @Test
+    @DisplayName("One entry that is not plain text does not lose the whole file")
+    void translationsWithLooks() {
+        Map<String, String> read = new java.util.HashMap<>();
+        LegacyClientAssets.readTranslations(new java.io.ByteArrayInputStream("""
+                {"item.a.b": "A thing of %d", "tab": [{"index": 0}, {"text": " > ", "color": "gray"}, {"index": 1}],
+                 "hint": {"text": "Shift", "extra": [{"text": "-click"}]}, "gone": null}
+                """.getBytes(StandardCharsets.UTF_8)), read::put);
+
+        assertEquals(Map.of("item.a.b", "A thing of %s", "tab", "%1$s > %2$s", "hint", "Shift-click"), read);
+    }
 }

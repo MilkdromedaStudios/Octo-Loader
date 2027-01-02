@@ -213,4 +213,72 @@ public final class LegacyClientAssets {
             return storage;
         }
     }
+
+    /** The number formats the game's texts cannot have, read as plain ones, as the game reads them. */
+    private static final java.util.regex.Pattern NUMBERS = java.util.regex.Pattern
+            .compile("%(\\d+\\$)?[\\d.]*[df]");
+
+    /**
+     * {@code Language.loadFromJson}: a language file's texts, each handed to
+     * {@code output}. A mod's may hold a text with colours or links in it,
+     * as NeoForge and owo read them; the game took one of those for a broken
+     * file and dropped every mod's texts with it, so that a whole game's
+     * items were called {@code item.create.cogwheel}. It is read as its words.
+     */
+    public static void readTranslations(java.io.InputStream stream,
+            java.util.function.BiConsumer<String, String> output) {
+        com.google.gson.JsonElement root = com.google.gson.JsonParser
+                .parseReader(new java.io.InputStreamReader(stream, StandardCharsets.UTF_8));
+
+        if (!(root instanceof com.google.gson.JsonObject entries)) {
+            return;
+        }
+
+        for (Map.Entry<String, com.google.gson.JsonElement> entry : entries.entrySet()) {
+            String text = words(entry.getValue());
+
+            if (text != null) {
+                output.accept(entry.getKey(), NUMBERS.matcher(text).replaceAll("%$1s"));
+            }
+        }
+    }
+
+    /** What a text says, without its looks. */
+    private static String words(com.google.gson.JsonElement text) {
+        if (text.isJsonPrimitive()) {
+            return text.getAsString();
+        }
+
+        if (text instanceof com.google.gson.JsonArray parts) {
+            StringBuilder out = new StringBuilder();
+
+            for (com.google.gson.JsonElement part : parts) {
+                String words = words(part);
+                out.append(words == null ? "" : words);
+            }
+
+            return out.toString();
+        }
+
+        if (text instanceof com.google.gson.JsonObject part) {
+            StringBuilder out = new StringBuilder();
+
+            if (part.has("text")) {
+                out.append(words(part.get("text")));
+            } else if (part.has("index")) {
+                // owo's place for a value given when the text is shown.
+                out.append('%').append(part.get("index").getAsInt() + 1).append("$s");
+            } else if (part.has("translate")) {
+                out.append(words(part.has("fallback") ? part.get("fallback") : part.get("translate")));
+            }
+
+            if (part.has("extra")) {
+                out.append(words(part.get("extra")));
+            }
+
+            return out.toString();
+        }
+
+        return null;
+    }
 }

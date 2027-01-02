@@ -305,6 +305,12 @@ public final class ModPayloads {
             Object id = payloadType.getClass().getMethod("id").invoke(payloadType);
             Object handler = handler(type, clientbound ? "CLIENTBOUND_HANDLERS" : "SERVERBOUND_HANDLERS", id);
 
+            // Registered for both ways with one handler, which NeoForge counts
+            // as the server's alone since it has clients name theirs apart.
+            if (handler == null && clientbound) {
+                handler = handler(type, "SERVERBOUND_HANDLERS", id);
+            }
+
             if (handler == null) {
                 return false;
             }

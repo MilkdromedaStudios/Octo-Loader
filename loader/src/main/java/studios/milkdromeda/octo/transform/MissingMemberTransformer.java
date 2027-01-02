@@ -720,6 +720,47 @@ public final class MissingMemberTransformer implements Transformer {
          * it is created. The handle is pointed at a method added to this class
          * that takes the same arguments and returns a default.
          */
+        /**
+         * The same thing asked for in the other style: a class made into a
+         * record answers {@code id()} where it answered {@code getId()}. A
+         * player's profile did, and every packet with a player's id in it
+         * then had none, and ended the connection it was sent over.
+         */
+        private String accessor(String owner, String name, String descriptor) {
+            if (!descriptor.startsWith("()") || descriptor.equals("()V")) {
+                return null;
+            }
+
+            List<String> others = new java.util.ArrayList<>();
+
+            for (String prefix : List.of("get", "is")) {
+                if (name.startsWith(prefix) && name.length() > prefix.length()
+                        && Character.isUpperCase(name.charAt(prefix.length()))) {
+                    String rest = name.substring(prefix.length());
+                    others.add(Character.toLowerCase(rest.charAt(0)) + rest.substring(1));
+                }
+            }
+
+            if (others.isEmpty()) {
+                String rest = Character.toUpperCase(name.charAt(0)) + name.substring(1);
+                others.add("get" + rest);
+
+                if (descriptor.equals("()Z")) {
+                    others.add("is" + rest);
+                }
+            }
+
+            for (String other : others) {
+                if (Boolean.TRUE.equals(lookup.hasMethod(owner, other, descriptor))
+                        && Boolean.FALSE.equals(lookup.isStatic(owner, other, descriptor))
+                        && !inaccessible(owner, other, descriptor)) {
+                    return other;
+                }
+            }
+
+            return null;
+        }
+
         private org.objectweb.asm.Handle repairHandle(org.objectweb.asm.Handle handle) {
             int tag = handle.getTag();
 
@@ -805,6 +846,16 @@ public final class MissingMemberTransformer implements Transformer {
                 }
             }
 
+            String accessor = tag == Opcodes.H_INVOKESTATIC ? null
+                    : accessor(owner, handle.getName(), handle.getDesc());
+
+            if (accessor != null) {
+                changed = true;
+                record(context, owner, handle.getName() + handle.getDesc(), className,
+                        "it is called " + accessor + " now");
+                return new org.objectweb.asm.Handle(tag, owner, accessor, handle.getDesc(), handle.isInterface());
+            }
+
             org.objectweb.asm.Handle stub = new org.objectweb.asm.Handle(Opcodes.H_INVOKESTATIC, className,
                     "octo$missing$" + stubs.size(), descriptor, classIsInterface);
             stubs.add(stub);
@@ -860,6 +911,8 @@ public final class MissingMemberTransformer implements Transformer {
                 writeBridge(bridge);
             }
 
+            closed.forEach(this::writeClosed);
+
             super.visitEnd();
         }
 
@@ -912,6 +965,75 @@ public final class MissingMemberTransformer implements Transformer {
             method.visitMethodInsn(opcode, bridge.owner(), bridge.method(), bridge.methodDescriptor(),
                     bridge.ownerIsInterface());
             method.visitInsn(Type.getReturnType(bridge.methodDescriptor()).getOpcode(Opcodes.IRETURN));
+            method.visitMaxs(0, 0);
+            method.visitEnd();
+        }
+
+        /** The calls to methods that are closed now, by what each is: owner, name and descriptor, and whether static. */
+        private final java.util.Map<List<String>, String> closed = new java.util.LinkedHashMap<>();
+
+        /** Whether the class has the method still, where only it may call it. */
+        private boolean isClosed(String owner, String name, String descriptor, int opcode) {
+            Integer access = lookup.methodAccess(owner, name, descriptor);
+            return access != null && (access & Opcodes.ACC_PRIVATE) != 0 && !owner.equals(className)
+                    && (access & Opcodes.ACC_STATIC) != 0 == (opcode == Opcodes.INVOKESTATIC);
+        }
+
+        private String closed(String owner, String name, String descriptor, boolean isStatic) {
+            return closed.computeIfAbsent(List.of(owner, name, descriptor, Boolean.toString(isStatic)),
+                    call -> "octo$closed$" + closed.size());
+        }
+
+        /** A static method that hands its arguments to the closed one. */
+        private void writeClosed(List<String> call, String name) {
+            String owner = call.get(0);
+            String descriptor = call.get(2);
+            boolean isStatic = Boolean.parseBoolean(call.get(3));
+            MethodVisitor method = super.visitMethod(Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC
+                    | (classIsInterface ? Opcodes.ACC_PUBLIC : Opcodes.ACC_PRIVATE), name,
+                    isStatic ? descriptor : "(L" + owner + ";" + descriptor.substring(1), null, null);
+            method.visitCode();
+
+            if (isStatic) {
+                method.visitInsn(Opcodes.ACONST_NULL);
+            } else {
+                method.visitVarInsn(Opcodes.ALOAD, 0);
+            }
+
+            method.visitLdcInsn(Type.getObjectType(owner));
+            method.visitLdcInsn(call.get(1));
+            method.visitLdcInsn(descriptor);
+            Type[] arguments = Type.getArgumentTypes(descriptor);
+            method.visitIntInsn(Opcodes.BIPUSH, arguments.length);
+            method.visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/Object");
+            int slot = isStatic ? 0 : 1;
+
+            for (int i = 0; i < arguments.length; i++) {
+                method.visitInsn(Opcodes.DUP);
+                method.visitIntInsn(Opcodes.BIPUSH, i);
+                method.visitVarInsn(arguments[i].getOpcode(Opcodes.ILOAD), slot);
+                box(method, arguments[i]);
+                method.visitInsn(Opcodes.AASTORE);
+                slot += arguments[i].getSize();
+            }
+
+            method.visitMethodInsn(Opcodes.INVOKESTATIC, GAP_BRIDGE, "callClosed",
+                    "(Ljava/lang/Object;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)"
+                            + "Ljava/lang/Object;", false);
+            Type returned = Type.getReturnType(descriptor);
+            String wrapper = returned.getSort() == Type.VOID ? null : wrapperOf(returned);
+
+            if (returned.getSort() == Type.VOID) {
+                method.visitInsn(Opcodes.POP);
+            } else if (wrapper == null) {
+                method.visitTypeInsn(Opcodes.CHECKCAST, returned.getInternalName());
+            } else {
+                method.visitTypeInsn(Opcodes.CHECKCAST, wrapper);
+                method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, wrapper, returned.getClassName() + "Value",
+                        "()" + returned.getDescriptor(), false);
+            }
+
+            method.visitInsn(returned.getOpcode(Opcodes.IRETURN));
             method.visitMaxs(0, 0);
             method.visitEnd();
         }
@@ -1244,6 +1366,26 @@ public final class MissingMemberTransformer implements Transformer {
                         // Removed, but the old behaviour is a line of the new
                         // API: DataResult.get() is result() or error(), wrapped.
                         callShim(shim, opcode, owner, name, descriptor);
+                        return;
+                    }
+
+                    if (classVersion >= Opcodes.V1_5 && isClosed(owner, name, descriptor, opcode)) {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, className,
+                                closed(owner, name, descriptor, opcode == Opcodes.INVOKESTATIC),
+                                opcode == Opcodes.INVOKESTATIC ? descriptor
+                                        : "(L" + owner + ";" + descriptor.substring(1), classIsInterface);
+                        changed = true;
+                        record(context, owner, name + descriptor, className,
+                                "it is closed now, so it is called by reflection");
+                        return;
+                    }
+
+                    String accessor = opcode == Opcodes.INVOKESTATIC ? null : accessor(owner, name, descriptor);
+
+                    if (accessor != null) {
+                        repairShape(opcode, owner, accessor, descriptor, isInterface);
+                        changed = true;
+                        record(context, owner, name + descriptor, className, "it is called " + accessor + " now");
                         return;
                     }
 

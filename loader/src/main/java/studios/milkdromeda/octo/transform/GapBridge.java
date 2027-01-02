@@ -361,9 +361,54 @@ public final class GapBridge {
         }
     }
 
+    /** Nothing, as a type that has a way to say so: none of a set of things rather than no set. */
+    private static Object none(Class<?> type) {
+        if (type == java.util.Optional.class) {
+            return java.util.Optional.empty();
+        } else if (type == java.util.Set.class) {
+            return new java.util.LinkedHashSet<>();
+        } else if (type == java.util.Map.class) {
+            return new java.util.LinkedHashMap<>();
+        }
+
+        return type == java.util.List.class || type == java.util.Collection.class || type == Iterable.class
+                ? new java.util.ArrayList<>() : null;
+    }
+
+    private static final java.util.Map<String, java.lang.reflect.Method> METHODS = new ConcurrentHashMap<>();
+
+    /**
+     * Calls a method the game closed since the mod was made, which does what it
+     * did. Called from the code {@link MissingMemberTransformer} writes in
+     * place of the call.
+     */
+    public static Object callClosed(Object target, Class<?> owner, String name, String descriptor,
+            Object[] arguments) throws Throwable {
+        java.lang.reflect.Method method = METHODS.computeIfAbsent(owner.getName() + "." + name + descriptor, key -> {
+            for (Class<?> at = owner; at != null; at = at.getSuperclass()) {
+                for (java.lang.reflect.Method candidate : at.getDeclaredMethods()) {
+                    if (candidate.getName().equals(name)
+                            && org.objectweb.asm.Type.getMethodDescriptor(candidate).equals(descriptor)) {
+                        candidate.setAccessible(true);
+                        return candidate;
+                    }
+                }
+            }
+
+            throw new NoSuchMethodError(key);
+        });
+
+        try {
+            return method.invoke(target, arguments);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw e.getCause();
+        }
+    }
+
     private static Object defaultFor(Class<?> type) {
         if (!type.isPrimitive()) {
-            return sample(type);
+            Object none = none(type);
+            return none != null ? none : sample(type);
         }
 
         return switch (type.getName()) {

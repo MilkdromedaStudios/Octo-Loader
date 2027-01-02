@@ -16,6 +16,8 @@ import org.objectweb.asm.Opcodes;
  * found by its shape rather than its name);</li>
  * <li>the translations a {@code ClientLanguage} is made with, as its
  * constructor starts;</li>
+ * <li>every language file the game reads ({@code Language.loadFromJson}),
+ * where one entry that is not a plain text lost every mod's;</li>
  * <li>every model file the game reads ({@code CuboidModel.fromStream}), to
  * {@link studios.milkdromeda.octo.bridge.client.CustomModelLoaders}, for
  * NeoForge's and Forge's OBJ and composite models. The game's own reading
@@ -27,6 +29,8 @@ public final class LegacyClientAssetsHook implements Transformer {
     private static final String LANGUAGE = "net/minecraft/client/resources/language/ClientLanguage";
     private static final String LISTING = "(Lnet/minecraft/server/packs/resources/ResourceManager;)Ljava/util/Map;";
     private static final String BRIDGE = "studios/milkdromeda/octo/bridge/LegacyClientAssets";
+    private static final String TEXTS = "net/minecraft/locale/Language";
+    private static final String READ_TEXTS = "(Ljava/io/InputStream;Ljava/util/function/BiConsumer;)V";
     private static final String CUBOID_MODEL = "net/minecraft/client/resources/model/cuboid/CuboidModel";
     private static final String FROM_STREAM = "(Ljava/io/Reader;)L" + CUBOID_MODEL + ";";
 
@@ -37,7 +41,8 @@ public final class LegacyClientAssetsHook implements Transformer {
 
     @Override
     public boolean handles(String className, TransformContext context) {
-        return className.equals(ITEM_INFO_LOADER) || className.equals(LANGUAGE) || className.equals(CUBOID_MODEL);
+        return className.equals(ITEM_INFO_LOADER) || className.equals(LANGUAGE) || className.equals(CUBOID_MODEL)
+                || className.equals(TEXTS);
     }
 
     @Override
@@ -47,6 +52,7 @@ public final class LegacyClientAssetsHook implements Transformer {
         boolean[] changed = { false };
         boolean items = className.equals(ITEM_INFO_LOADER);
         boolean models = className.equals(CUBOID_MODEL);
+        boolean texts = className.equals(TEXTS);
 
         reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
             @Override
@@ -65,6 +71,23 @@ public final class LegacyClientAssetsHook implements Transformer {
 
                 if (delegate == null) {
                     return delegate;
+                }
+
+                if (texts) {
+                    if (!name.equals("loadFromJson") || !descriptor.equals(READ_TEXTS)) {
+                        return delegate;
+                    }
+
+                    // loadFromJson(stream, output) is done by readTranslations(stream, output).
+                    changed[0] = true;
+                    delegate.visitCode();
+                    delegate.visitVarInsn(Opcodes.ALOAD, 0);
+                    delegate.visitVarInsn(Opcodes.ALOAD, 1);
+                    delegate.visitMethodInsn(Opcodes.INVOKESTATIC, BRIDGE, "readTranslations", READ_TEXTS, false);
+                    delegate.visitInsn(Opcodes.RETURN);
+                    delegate.visitMaxs(0, 0);
+                    delegate.visitEnd();
+                    return null;
                 }
 
                 if (items && (access & Opcodes.ACC_STATIC) != 0 && descriptor.equals(LISTING)) {

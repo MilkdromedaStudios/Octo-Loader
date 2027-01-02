@@ -377,6 +377,19 @@ public final class OldTypes {
             return now.changed ? changed(now.type, now) : now.type;
         }
 
+        return drawn(now, format, mode);
+    }
+
+    /** One of the game's own that it has no more: what its vertices are made of, seen through where they are. */
+    static RenderType plain(VertexFormat format, VertexFormat$Mode mode) {
+        return drawn(OldState.of(() -> {
+            OldState.enableBlend();
+            OldState.defaultBlendFunc();
+            OldState.disableCull();
+        }), format, mode);
+    }
+
+    private static RenderType drawn(OldState.Values now, VertexFormat format, VertexFormat$Mode mode) {
         String shader = now.shaderName();
         String kind = kind(shader, format, mode);
         Look look = look(kind, shader, now, false, false, quads(mode) ? PrimitiveTopology.QUADS

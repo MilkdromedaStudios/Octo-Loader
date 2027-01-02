@@ -66,7 +66,9 @@ public final class RecordAdapter {
                 types[i] = components[i].getType();
                 Method accessor = accessor(value.getClass(), components[i].getName());
 
-                if (accessor == null && types[i] == String.class && answersAny(value.getClass(), components)) {
+                if (accessor == null && types[i] == String.class
+                        && (answersAny(value.getClass(), components)
+                                || names(components) && !value.getClass().getName().startsWith("java."))) {
                     // A name the interface did not ask for yet is what it calls
                     // itself; one that answers nothing else is another object.
                     values[i] = String.valueOf(value);
@@ -132,6 +134,21 @@ public final class RecordAdapter {
         synchronized (ADAPTED) {
             return SOURCES.get(record);
         }
+    }
+
+    /**
+     * Whether a record holds names and nothing else, as a particle's render
+     * type does now: any object can be called what it calls itself, and what
+     * it was is asked of {@link #source}.
+     */
+    private static boolean names(RecordComponent[] components) {
+        for (RecordComponent component : components) {
+            if (component.getType() != String.class) {
+                return false;
+            }
+        }
+
+        return components.length > 0;
     }
 
     private static boolean answersAny(Class<?> type, RecordComponent[] components) {

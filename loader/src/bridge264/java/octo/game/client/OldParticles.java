@@ -84,8 +84,12 @@ public final class OldParticles {
     private static final ClassValue<Written> WRITTEN = new ClassValue<>() {
         @Override
         protected Written computeValue(Class<?> type) {
-            return new Written(own(type, "getRenderType"), own(type, "render", VertexConsumer.class, Camera.class,
-                    float.class), !type.getName().startsWith("net.minecraft."));
+            Method render = own(type, "render", VertexConsumer.class, Camera.class, float.class);
+
+            // What it is called from 1.21.9 on, which is what an older one is renamed to.
+            return new Written(own(type, "getRenderType"), render != null ? render
+                    : own(type, "extract", VertexConsumer.class, Camera.class, float.class),
+                    !type.getName().startsWith("net.minecraft."));
         }
     };
 
@@ -208,14 +212,14 @@ public final class OldParticles {
     }
 
     /** What a particle that is a picture drew. */
-    @Instead(value = PARTICLE + "render", kind = Instead.Kind.SUPER)
+    @Instead(value = { PARTICLE + "render", PARTICLE + "extract" }, kind = Instead.Kind.SUPER)
     public static void quad(Particle particle, VertexConsumer out, Camera camera, float partial) {
         if (particle instanceof SingleQuadParticle quad && out != null) {
             quad.extract(into(out), camera, partial);
         }
     }
 
-    @Instead(PARTICLE + "render")
+    @Instead({ PARTICLE + "render", PARTICLE + "extract" })
     public static void render(Particle particle, VertexConsumer out, Camera camera, float partial) {
         Method method = WRITTEN.get(particle.getClass()).render;
 
