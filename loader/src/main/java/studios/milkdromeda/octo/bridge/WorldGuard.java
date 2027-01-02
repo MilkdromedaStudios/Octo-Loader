@@ -22,6 +22,7 @@ import studios.milkdromeda.octo.runtime.LoadedMod;
 import studios.milkdromeda.octo.runtime.OctoRuntime;
 import studios.milkdromeda.octo.util.Failures;
 import studios.milkdromeda.octo.util.OctoLog;
+import studios.milkdromeda.octo.world.WorldNames;
 
 /**
  * Keeps worlds whole when their mods change.
@@ -37,7 +38,10 @@ import studios.milkdromeda.octo.util.OctoLog;
  * ({@link WorldContent}). Opening it with something missing backs the world
  * up first, before a single chunk is read; opening it with the mods changed
  * does too, unless turned off.</li>
- * <li>Each chunk and each chunk of entities is looked at as it is read. One
+ * <li>From 26.4 on, what the game does not know is taken out of each chunk as
+ * it is read, kept, and put back once the game knows it again, and what was
+ * only renamed goes by its new name ({@link WorldNames}). Before that, each
+ * chunk and each chunk of entities is looked at as it is read: one
  * with a block, block entity, entity or item the game does not know is kept
  * as it is on disk: it is not saved over while the content is missing, so
  * putting the mod back brings everything back.</li>
@@ -106,6 +110,7 @@ public final class WorldGuard {
 
             WorldContent now = current(server.getClass().getClassLoader());
             WorldContent before = WorldContent.read(world);
+            WorldNames names = WorldNames.current();
             int keep = Integer.getInteger("octo.backups.keep", 10);
             // Chunks under region/ until 26.1, under dimensions/ since.
             boolean existing = Files.isDirectory(world.resolve("region"))
@@ -134,7 +139,7 @@ public final class WorldGuard {
 
             if (difference.contentMissing()) {
                 LOG.warn("world {} has {} block(s), item(s) and entities from {} that are not in the game now; "
-                        + "it is backed up, and chunks holding them are kept as they are until the mod is back",
+                        + "it is backed up, and what is in it of them is kept until the mod is back",
                         world.getFileName(), difference.missingCount(), difference.missingMods());
                 backup(world, WorldBackups.MISSING_CONTENT, keep);
                 report(world, difference);
@@ -143,6 +148,10 @@ public final class WorldGuard {
                 LOG.info("world {}: mods changed since it was last opened (added {}, removed {}, updated {}); "
                         + "backing it up first", world.getFileName(), difference.added(), difference.removed(),
                         difference.updated().keySet());
+                backup(world, WorldBackups.MODS_CHANGED, keep);
+            } else if (existing && names != null && names.otherMinecraft() != null) {
+                LOG.info("world {} was last opened with Minecraft {}; backing it up first", world.getFileName(),
+                        names.otherMinecraft());
                 backup(world, WorldBackups.MODS_CHANGED, keep);
             } else if (existing && !now.mods().isEmpty() && !"false".equalsIgnoreCase(
                     System.getProperty("octo.backups.eachSession"))) {
@@ -293,9 +302,17 @@ public final class WorldGuard {
         lines.add("Octo Loader world guard - " + Instant.now());
         lines.add("");
         lines.add("This world uses content from mods the game does not have now: " + difference.missingMods());
-        lines.add("The world was backed up before it opened. Chunks and entities that use this content are not");
-        lines.add("saved while it is missing, so they come back as they were when the mod is back. Changes made");
-        lines.add("inside those chunks meanwhile are not kept.");
+
+        if (WorldNames.current() != null) {
+            lines.add("The world was backed up before it opened. What is in it of this content is taken out and kept");
+            lines.add("in octo/lost as the chunks load, and put back where it was when the mod is back; the rest of");
+            lines.add("those chunks goes on as usual. octo/changes.txt says what was done.");
+        } else {
+            lines.add("The world was backed up before it opened. Chunks and entities that use this content are not");
+            lines.add("saved while it is missing, so they come back as they were when the mod is back. Changes made");
+            lines.add("inside those chunks meanwhile are not kept.");
+        }
+
         lines.add("");
         lines.add("If a mod was removed on purpose, accept its removal in Octo Launcher (or add its id to");
         lines.add(WorldContent.ACCEPTED_FILE + "), and its blocks will be dropped the next time those chunks save.");
@@ -403,6 +420,12 @@ public final class WorldGuard {
     }
 
     private static void inspect(Object storage, Object pos, Object tag) throws ReflectiveOperationException {
+        // Where the lost parts are taken out, kept and put back one by one
+        // (octo.game.world), the rest of the chunk can be played in and saved.
+        if (WorldNames.current() != null) {
+            return;
+        }
+
         if (gameLoader == null) {
             gameLoader = storage.getClass().getClassLoader();
         }
@@ -417,7 +440,11 @@ public final class WorldGuard {
                     Object states = get(section, "block_states");
 
                     for (Object entry : list(states, "palette")) {
-                        check("block", string(get(entry, "Name")), unknown);
+                        // Called Name until 26.3, and the name alone for a
+                        // block in its usual state since.
+                        String name = string(entry) != null ? string(entry)
+                                : string(get(entry, "id"));
+                        check("block", name != null ? name : string(get(entry, "Name")), unknown);
                     }
                 }
 

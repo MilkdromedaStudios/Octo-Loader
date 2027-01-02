@@ -269,8 +269,8 @@ public final class ModPacks {
                     }
 
                     if (migrate && (kind(path) != null || !older(path).equals(path))) {
-                        listMoved(loader, resources, method, arguments, path, older(path), (now, supplier) ->
-                                kind(path) == null ? supplier : migrated(loader, supplier, kind(path)));
+                        listMoved(loader, resources, method, arguments, path, older(path), (was, now, supplier) ->
+                                kind(path) == null ? supplier : migrated(loader, supplier, kind(path), was));
                         return null;
                     }
                 }
@@ -285,15 +285,17 @@ public final class ModPacks {
 
                     if (migrate && (kind(path) != null || !older(path).equals(path))) {
                         Object supplier = invoke(resources, method, arguments);
+                        Object was = id;
 
                         if (supplier == null && !older(path).equals(path)) {
                             Object[] there = arguments.clone();
                             there[1] = id.getClass().getMethod("withPath", String.class).invoke(id, older(path));
                             supplier = invoke(resources, method, there);
+                            was = there[1];
                         }
 
                         return supplier == null || kind(path) == null ? supplier
-                                : migrated(loader, supplier, kind(path));
+                                : migrated(loader, supplier, kind(path), was);
                     }
                 }
                 default -> {
@@ -312,12 +314,12 @@ public final class ModPacks {
     private static void listWorldData(ClassLoader loader, Object resources, java.lang.reflect.Method list,
             Object[] arguments, String path) throws Throwable {
         listMoved(loader, resources, list, arguments, path, before(path),
-                (now, supplier) -> worldEntry(loader, supplier, now, path));
+                (was, now, supplier) -> worldEntry(loader, supplier, now, path));
     }
 
     /** One file as it is handed on, or {@code null} for not at all. */
     private interface Entry {
-        Object of(Object id, Object supplier) throws Throwable;
+        Object of(Object was, Object now, Object supplier) throws Throwable;
     }
 
     /** A listing of a directory and of the one it was before, each file under the name it has now. */
@@ -341,7 +343,7 @@ public final class ModPacks {
                     String file = (String) id.getClass().getMethod("getPath").invoke(id);
                     Object now = directory.equals(path) ? id : id.getClass().getMethod("withPath", String.class)
                             .invoke(id, path + file.substring(directory.length()));
-                    Object supplier = entry.of(now, given[1]);
+                    Object supplier = entry.of(id, now, given[1]);
 
                     if (supplier != null) {
                         invoke(output, method, new Object[] { now, supplier });
@@ -445,14 +447,22 @@ public final class ModPacks {
      * The recipe or tag behind {@code supplier}, rewritten for this game, as a
      * supplier of its own; {@code null} when it is not to be loaded. A file
      * that is not JSON is handed on as it is, for the game to report.
+     *
+     * @param was the file's name in the pack
      */
-    private static Object migrated(ClassLoader loader, Object supplier, String kind) throws Throwable {
+    private static Object migrated(ClassLoader loader, Object supplier, String kind, Object was) throws Throwable {
         return rewritten(loader, supplier, kind, json -> switch (kind) {
             case "tags" -> DataMigration.tag(json);
             case "advancement" -> DataMigration.advancement(json, ModPacks::isInstalled);
             case "loot_table", "predicate", "item_modifier", "loot_modifiers" ->
                     DataMigration.loot(json, ModPacks::isInstalled);
-            default -> DataMigration.recipe(json, ModPacks::isInstalled);
+            default -> {
+                String file = String.valueOf(was);
+                int path = file.indexOf(":recipes/");
+                yield path < 0 || !file.endsWith(".json") ? DataMigration.recipe(json, ModPacks::isInstalled)
+                        : DataMigration.oldRecipe(json, file.substring(0, path + 1)
+                                + file.substring(path + 9, file.length() - 5), ModPacks::isInstalled);
+            }
         });
     }
 

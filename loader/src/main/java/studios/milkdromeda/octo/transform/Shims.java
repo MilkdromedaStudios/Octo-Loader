@@ -560,6 +560,15 @@ public final class Shims {
         return forgeRegistryView(owner, "SCHEDULE");
     }
 
+    private static boolean hasField(Class<?> owner, String name) {
+        try {
+            owner.getField(name);
+            return true;
+        } catch (NoSuchFieldException e) {
+            return false;
+        }
+    }
+
     /**
      * One of the game's registries, seen as Forge's {@code IForgeRegistry}:
      * which registry it is, and what is in it, read from the game's own.
@@ -573,10 +582,12 @@ public final class Shims {
             Object foundRegistry;
 
             try {
-                foundKey = Class.forName("net.minecraft.core.registries.Registries", true, loader).getField(name)
-                        .get(null);
-                foundRegistry = Class.forName("net.minecraft.core.registries.BuiltInRegistries", true, loader)
-                        .getField(name).get(null);
+                Class<?> keys = Class.forName("net.minecraft.core.registries.Registries", true, loader);
+                Class<?> registries = Class.forName("net.minecraft.core.registries.BuiltInRegistries", true, loader);
+                // A kind of feature, since 26.4 a feature is the kind and its settings.
+                String field = name.equals("FEATURE") && hasField(registries, "FEATURE_TYPE") ? "FEATURE_TYPE" : name;
+                foundKey = keys.getField(field).get(null);
+                foundRegistry = registries.getField(field).get(null);
             } catch (NoSuchFieldException e) {
                 // The game no longer keeps such a registry: features are
                 // registered as codecs since 1.21.9, not as themselves. The

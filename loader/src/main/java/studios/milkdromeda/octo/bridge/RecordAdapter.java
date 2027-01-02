@@ -74,6 +74,12 @@ public final class RecordAdapter {
                 }
 
                 if (accessor == null) {
+                    Object made = older(value, record);
+
+                    if (made != null) {
+                        return made;
+                    }
+
                     throw refused(value, record, "it has no " + components[i].getName() + "()");
                 }
 
@@ -82,25 +88,42 @@ public final class RecordAdapter {
 
             Constructor<?> constructor = record.getDeclaredConstructor(types);
             constructor.setAccessible(true);
-            Object made = constructor.newInstance(values);
-
-            synchronized (ADAPTED) {
-                Object raced = ADAPTED.putIfAbsent(value, made);
-                made = raced != null ? raced : made;
-                SOURCES.put(made, value);
-            }
-
-            if (REPORTED.add(value.getClass().getName() + ">" + record.getName())) {
-                LOG.info("{} stands in as a {}, built from what it answers", value.getClass().getName(),
-                        record.getName());
-            }
-
-            return made;
+            return kept(value, constructor.newInstance(values), record);
         } catch (ClassCastException e) {
             throw e;
         } catch (Throwable e) {
             Failures.rethrowIfFatal(e);
             throw refused(value, record, Failures.describe(Failures.unwrap(e)));
+        }
+    }
+
+    private static Object kept(Object value, Object made, Class<?> record) {
+        synchronized (ADAPTED) {
+            Object raced = ADAPTED.putIfAbsent(value, made);
+            made = raced != null ? raced : made;
+            SOURCES.put(made, value);
+        }
+
+        if (REPORTED.add(value.getClass().getName() + ">" + record.getName())) {
+            LOG.info("{} stands in as a {}, built from what it answers", value.getClass().getName(),
+                    record.getName());
+        }
+
+        return made;
+    }
+
+    /** One from before the interface answered what the record holds: a recipe serializer that reads JSON itself. */
+    private static Object older(Object value, Class<?> record) throws ReflectiveOperationException {
+        if (!record.getName().equals("net.minecraft.world.item.crafting.RecipeSerializer")) {
+            return null;
+        }
+
+        try {
+            Object made = Class.forName("octo.game.item.OldRecipes", true, record.getClassLoader())
+                    .getMethod("serializer", Object.class).invoke(null, value);
+            return made == null ? null : kept(value, made, record);
+        } catch (ClassNotFoundException e) {
+            return null;
         }
     }
 

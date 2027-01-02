@@ -234,7 +234,9 @@ public final class Tags {
 
     // ---------------------------------------------------------------- places
 
-    @Instead("net/minecraft/nbt/NbtUtils.writeBlockPos")
+    /** As it was until 1.20.5, when it became a list of numbers ({@code Shims.nbtWriteBlockPos}). */
+    @Instead(value = "net/minecraft/nbt/NbtUtils.writeBlockPos",
+            descriptor = "(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/nbt/CompoundTag;")
     public static CompoundTag write(net.minecraft.core.BlockPos pos) {
         CompoundTag out = new CompoundTag();
         out.putInt("X", pos.getX());

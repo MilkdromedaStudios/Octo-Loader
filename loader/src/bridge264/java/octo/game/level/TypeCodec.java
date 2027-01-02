@@ -13,6 +13,8 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.levelgen.placement.PlacementModifier;
 import net.minecraft.world.level.levelgen.placement.PlacementModifierType;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureProcessorType;
+import net.minecraft.world.item.crafting.RecipeSerializer;
+import studios.milkdromeda.octo.bridge.RecordAdapter;
 import studios.milkdromeda.octo.transform.bridge.Asks;
 
 import java.lang.reflect.Method;
@@ -49,8 +51,22 @@ public final class TypeCodec<T> extends MapCodec<T> implements PlacementModifier
             changes = 2)
     public static Object registered(MappedRegistry<?> registry, ResourceKey<?> key, Object value,
             RegistrationInfo info) {
+        if (registry.key().identifier().getPath().equals("recipe_serializer") && value != null
+                && !(value instanceof RecipeSerializer<?>)) {
+            return serializer(value);
+        }
+
         return value == null || value instanceof MapCodec<?>
                 || !REGISTRIES.contains(registry.key().identifier().getPath()) ? value : of(value);
+    }
+
+    /** A serializer a mod made its own way, as the record the game keeps. */
+    private static Object serializer(Object value) {
+        try {
+            return RecordAdapter.adapt(value, RecipeSerializer.class);
+        } catch (ClassCastException e) {
+            return value;
+        }
     }
 
     /** The codec a type stands for; the same one each time. */

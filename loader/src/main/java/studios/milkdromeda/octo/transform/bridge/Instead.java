@@ -40,6 +40,14 @@ public @interface Instead {
      */
     boolean always() default false;
 
+    /**
+     * Only for mods made for a Minecraft older than this, whatever the game has
+     * by that name and descriptor: what it answers was another thing then,
+     * which neither tells. {@code "1.20.2"}, say, for the calls that answered
+     * a recipe and have answered a recipe's holder since.
+     */
+    String before() default "";
+
     /** {@code SUPER} is the call an override makes to what it overrides. */
     enum Kind {
         CALL, READ, WRITE, SUPER

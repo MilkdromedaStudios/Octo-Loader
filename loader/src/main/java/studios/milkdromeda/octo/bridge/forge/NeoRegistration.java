@@ -59,6 +59,7 @@ public final class NeoRegistration {
         }
 
         StateIds.assign(loader);
+        step("number the mods' entity data", () -> numberEntityData(loader));
 
         // Capabilities next, as NeoForge registers them once the registries
         // are frozen and before setup: each mod says what its blocks, block
@@ -114,6 +115,35 @@ public final class NeoRegistration {
 
         LOG.info("NeoForge registration ran: {}", summary(loader));
         return true;
+    }
+
+    /**
+     * The kinds of data mods' entities share with the client, as the game
+     * numbers its own. NeoForge keeps them in a registry its patched game asks;
+     * this one knows only what it numbered itself, and refused every entity
+     * with another: Create's trains could not be made at all.
+     */
+    private static void numberEntityData(ClassLoader loader) throws ReflectiveOperationException {
+        Object registry = find(loader, REGISTRIES + "NeoForgeRegistries").getField("ENTITY_DATA_SERIALIZERS").get(null);
+        Class<?> serializer = loader.loadClass("net.minecraft.network.syncher.EntityDataSerializer");
+        Class<?> numbers = loader.loadClass("net.minecraft.network.syncher.EntityDataSerializers");
+        java.lang.reflect.Method number = numbers.getMethod("getSerializedId", serializer);
+        java.lang.reflect.Method add = numbers.getMethod("registerSerializer", serializer);
+        // By name, so that a server and its clients count them alike.
+        java.util.Map<String, Object> byName = new java.util.TreeMap<>();
+
+        for (Object entry : (java.util.Set<?>) registry.getClass().getMethod("entrySet").invoke(registry)) {
+            java.util.Map.Entry<?, ?> named = (java.util.Map.Entry<?, ?>) entry;
+            byName.put(String.valueOf(named.getKey()), named.getValue());
+        }
+
+        for (Object value : byName.values()) {
+            if ((int) number.invoke(null, value) < 0) {
+                add.invoke(null, value);
+            }
+        }
+
+        LOG.debug("{} kind(s) of entity data numbered", byName.size());
     }
 
     /** What the event collected, where the game keeps no table to collect it in. */

@@ -19,9 +19,11 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TypeInsnNode;
 import studios.milkdromeda.octo.compat.Era;
+import studios.milkdromeda.octo.rebuild.ModRebuilder;
 import studios.milkdromeda.octo.transform.MemberIndex;
 import studios.milkdromeda.octo.transform.TransformContext;
 import studios.milkdromeda.octo.transform.Transformer;
+import studios.milkdromeda.octo.mod.version.Version;
 import studios.milkdromeda.octo.util.OctoLog;
 
 import java.util.ArrayDeque;
@@ -103,8 +105,9 @@ public final class ReleaseCalls implements Transformer {
         ClassReader reader = new ClassReader(bytes);
         ClassNode node = new ClassNode();
         reader.accept(node, 0);
-        Rewrite rewrite = new Rewrite(node, early && context.mod() != null
-                && context.mod().era().isOlderThan(Era.UNOBFUSCATED));
+        boolean old = early && context.mod() != null && context.mod().era().isOlderThan(Era.UNOBFUSCATED);
+        String builtFor = old ? ModRebuilder.builtFor(context.mod()) : null;
+        Rewrite rewrite = new Rewrite(node, old, builtFor == null ? null : Version.parse(builtFor));
 
         // The methods added while rewriting are appended and come round too.
         for (int i = 0; i < node.methods.size(); i++) {
@@ -131,12 +134,15 @@ public final class ReleaseCalls implements Transformer {
         private final Map<String, Handle> adapters = new HashMap<>();
         /** Whether the mod is from before the names some of the game's members have were given to them. */
         private final boolean old;
+        /** The Minecraft the mod was made for, or {@code null} when it does not say or is not old. */
+        private final Version builtFor;
         private int lambdas;
         boolean changed;
 
-        Rewrite(ClassNode node, boolean old) {
+        Rewrite(ClassNode node, boolean old, Version builtFor) {
             this.node = node;
             this.old = old;
+            this.builtFor = builtFor;
             this.isInterface = (node.access & Opcodes.ACC_INTERFACE) != 0;
         }
 
@@ -200,15 +206,19 @@ public final class ReleaseCalls implements Transformer {
                 }
             }
 
-            if (game.hasMethod(call.owner, call.name, call.desc) && !(old && bridges.isSomethingElse(call.owner,
-                    call.name, call.getOpcode() == Opcodes.INVOKESTATIC ? call.desc
+            boolean isStatic = call.getOpcode() == Opcodes.INVOKESTATIC;
+            boolean isSuper = call.getOpcode() == Opcodes.INVOKESPECIAL;
+            GameBridges.Bridge dated = isSuper || builtFor == null ? null
+                    : dated(call.owner, call.name, call.desc, isStatic);
+
+            if (dated == null && game.hasMethod(call.owner, call.name, call.desc)
+                    && !(old && bridges.isSomethingElse(call.owner, call.name, isStatic ? call.desc
                             : "(L" + call.owner + ";" + call.desc.substring(1), false))) {
                 return;
             }
 
-            boolean isStatic = call.getOpcode() == Opcodes.INVOKESTATIC;
-            boolean isSuper = call.getOpcode() == Opcodes.INVOKESPECIAL;
-            GameBridges.Bridge bridge = isSuper ? superBridge(call.owner, call.name, call.desc)
+            GameBridges.Bridge bridge = dated != null ? dated
+                    : isSuper ? superBridge(call.owner, call.name, call.desc)
                     : bridge(call.owner, call.name, call.desc, isStatic);
 
             if (bridge != null) {
@@ -227,6 +237,19 @@ public final class ReleaseCalls implements Transformer {
             if (target != null) {
                 rewritten(method, call, target);
             }
+        }
+
+        private GameBridges.Bridge dated(String owner, String name, String descriptor, boolean isStatic) {
+            for (String type : lineage(owner)) {
+                GameBridges.Bridge bridge = bridges.before(builtFor, type, name,
+                        isStatic ? descriptor : "(L" + type + ";" + descriptor.substring(1));
+
+                if (bridge != null) {
+                    return bridge;
+                }
+            }
+
+            return null;
         }
 
         private void rewritten(MethodNode method, MethodInsnNode call, Target target) {

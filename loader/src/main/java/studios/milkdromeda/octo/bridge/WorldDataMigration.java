@@ -750,7 +750,7 @@ public final class WorldDataMigration {
                 "logical_height", "infiniburn", "ambient_light", "monster_spawn_light_level",
                 "monster_spawn_block_light_limit", "timelines", "default_clock", "skybox", "cardinal_light")) {
             if (object.has(kept)) {
-                out.add(kept, object.get(kept));
+                out.add(kept, provider(object.get(kept)));
             }
         }
 
@@ -768,6 +768,18 @@ public final class WorldDataMigration {
         }
 
         out.add("attributes", attributes);
+        return out;
+    }
+
+    /** A number drawn at random, whose range stood apart from its kind until 1.20.5. */
+    static JsonElement provider(JsonElement element) {
+        if (!(element instanceof JsonObject object) || object.size() != 2 || !object.has("type")
+                || !(object.get("value") instanceof JsonObject range)) {
+            return element;
+        }
+
+        JsonObject out = range.deepCopy();
+        out.add("type", object.get("type"));
         return out;
     }
 
