@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -64,6 +65,7 @@ public final class ModPacks {
 
             ClassLoader loader = repository.getClass().getClassLoader();
             gameLoader = loader;
+            DataMigration.readsNewLoot(readsNewLoot(loader));
             Class<?> sourceType = Class.forName("net.minecraft.server.packs.repository.RepositorySource", false, loader);
             Object source = Proxy.newProxyInstance(loader, new Class<?>[] { sourceType }, (proxy, method, arguments) -> {
                 switch (method.getName()) {
@@ -189,7 +191,7 @@ public final class ModPacks {
         if (hidden != null) {
             supplier = filtered(loader, supplierType, supplier, hidden, translated != null);
 
-            if (translated != null) {
+            if (translated != null && !WorldData.isRead()) {
                 LOG.info("{}'s world generation and other world-load data is left out: it is from another Minecraft, "
                         + "and one entry this one cannot read would stop worlds from loading", translated);
             }
@@ -208,11 +210,12 @@ public final class ModPacks {
      * its recipes rewritten for this game ({@link DataMigration}).
      *
      * <p>A translated mod's entries in the registries a world loads before
-     * anything else — biomes, features, enchantments, damage types — are left
-     * out with their tags: their format moves between releases, and one entry
-     * this game cannot read stops worlds from loading at all, as Create's ore
-     * features and its potato cannon enchantment from 1.21.1 did. The world
-     * loads, without the mod's ores. Of the loader's own data only its tags
+     * anything else — biomes, features, enchantments, damage types — are
+     * rewritten too where Octo knows the format ({@link WorldData}), and
+     * otherwise left out with their tags: one entry this game cannot read
+     * stops worlds from loading at all, as Create's ore features and its
+     * potato cannon enchantment from 1.21.1 did. The world loads, without the
+     * mod's ores. Of the loader's own data only its tags
      * are kept: the rest replaces the game's recipes and advancements with
      * versions that need the loader's patched game.
      */
@@ -228,6 +231,16 @@ public final class ModPacks {
 
             return result;
         });
+    }
+
+    /** Whether a pool has one modifier, as since 26.3, rather than a list of functions. */
+    private static boolean readsNewLoot(ClassLoader loader) {
+        try {
+            type(loader, "net.minecraft.world.level.storage.loot.LootPool").getDeclaredField("modifier");
+            return true;
+        } catch (ReflectiveOperationException | LinkageError e) {
+            return false;
+        }
     }
 
     private static boolean isWorldData(String path) {
@@ -248,12 +261,17 @@ public final class ModPacks {
                     String path = String.valueOf(arguments[2]);
 
                     if (hidden.test(path)) {
+                        if (migrate && WorldData.isRead()) {
+                            listWorldData(loader, resources, method, arguments, path);
+                        }
+
                         return null;
                     }
 
-                    if (migrate && kind(path) != null) {
-                        arguments = arguments.clone();
-                        arguments[3] = migratingOutput(loader, arguments[3], kind(path));
+                    if (migrate && (kind(path) != null || !older(path).equals(path))) {
+                        listMoved(loader, resources, method, arguments, path, older(path), (now, supplier) ->
+                                kind(path) == null ? supplier : migrated(loader, supplier, kind(path)));
+                        return null;
                     }
                 }
                 case "getResource" -> {
@@ -261,12 +279,21 @@ public final class ModPacks {
                     String path = (String) id.getClass().getMethod("getPath").invoke(id);
 
                     if (hidden.test(path)) {
-                        return null;
+                        return migrate && WorldData.isRead() ? worldData(loader, resources, method, arguments, path)
+                                : null;
                     }
 
-                    if (migrate && kind(path) != null) {
+                    if (migrate && (kind(path) != null || !older(path).equals(path))) {
                         Object supplier = invoke(resources, method, arguments);
-                        return supplier == null ? null : migrated(loader, supplier, kind(path));
+
+                        if (supplier == null && !older(path).equals(path)) {
+                            Object[] there = arguments.clone();
+                            there[1] = id.getClass().getMethod("withPath", String.class).invoke(id, older(path));
+                            supplier = invoke(resources, method, there);
+                        }
+
+                        return supplier == null || kind(path) == null ? supplier
+                                : migrated(loader, supplier, kind(path));
                     }
                 }
                 default -> {
@@ -277,46 +304,129 @@ public final class ModPacks {
         });
     }
 
-    /** What kind of data a path holds that is rewritten for this game: recipe, tag, advancement or none. */
+    /**
+     * A listing of a world registry's directory: what the pack has there, and
+     * where that registry's entries were kept before, each under the name the
+     * game looks for and rewritten for it.
+     */
+    private static void listWorldData(ClassLoader loader, Object resources, java.lang.reflect.Method list,
+            Object[] arguments, String path) throws Throwable {
+        listMoved(loader, resources, list, arguments, path, before(path),
+                (now, supplier) -> worldEntry(loader, supplier, now, path));
+    }
+
+    /** One file as it is handed on, or {@code null} for not at all. */
+    private interface Entry {
+        Object of(Object id, Object supplier) throws Throwable;
+    }
+
+    /** A listing of a directory and of the one it was before, each file under the name it has now. */
+    private static void listMoved(ClassLoader loader, Object resources, java.lang.reflect.Method list,
+            Object[] arguments, String path, String before, Entry entry) throws Throwable {
+        Class<?> outputType = findInterface(arguments[3].getClass(),
+                "net.minecraft.server.packs.PackResources$ResourceOutput");
+
+        if (outputType == null) {
+            return;
+        }
+
+        Object output = arguments[3];
+
+        for (String directory : new LinkedHashSet<>(List.of(before, path))) {
+            Object[] there = arguments.clone();
+            there[2] = directory;
+            there[3] = Proxy.newProxyInstance(loader, new Class<?>[] { outputType }, (proxy, method, given) -> {
+                if (method.getName().equals("accept") && given != null && given.length == 2) {
+                    Object id = given[0];
+                    String file = (String) id.getClass().getMethod("getPath").invoke(id);
+                    Object now = directory.equals(path) ? id : id.getClass().getMethod("withPath", String.class)
+                            .invoke(id, path + file.substring(directory.length()));
+                    Object supplier = entry.of(now, given[1]);
+
+                    if (supplier != null) {
+                        invoke(output, method, new Object[] { now, supplier });
+                    }
+
+                    return null;
+                }
+
+                return method.isDefault() ? java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, given)
+                        : invoke(output, method, given);
+            });
+            invoke(resources, list, there);
+        }
+    }
+
+    /** What the game's directories were called until 1.21, when each lost its plural. */
+    private static final Map<String, String> PLURALS = Map.ofEntries(
+            Map.entry("recipe", "recipes"), Map.entry("advancement", "advancements"),
+            Map.entry("loot_table", "loot_tables"), Map.entry("predicate", "predicates"),
+            Map.entry("item_modifier", "item_modifiers"), Map.entry("structure", "structures"),
+            Map.entry("function", "functions"), Map.entry("tags/item", "tags/items"),
+            Map.entry("tags/block", "tags/blocks"), Map.entry("tags/entity_type", "tags/entity_types"),
+            Map.entry("tags/fluid", "tags/fluids"), Map.entry("tags/game_event", "tags/game_events"),
+            Map.entry("tags/function", "tags/functions"));
+
+    /** Where a mod from before 1.21 has what the game looks for at {@code path}, or the same. */
+    private static String older(String path) {
+        for (Map.Entry<String, String> directory : PLURALS.entrySet()) {
+            if (path.equals(directory.getKey()) || path.startsWith(directory.getKey() + "/")) {
+                return directory.getValue() + path.substring(directory.getKey().length());
+            }
+        }
+
+        return path;
+    }
+
+    /** One file of a world registry's directory, as the game asks for it by name. */
+    private static Object worldData(ClassLoader loader, Object resources, java.lang.reflect.Method get,
+            Object[] arguments, String path) throws Throwable {
+        for (String directory : worldRegistryDirectories(loader)) {
+            if (!path.startsWith(directory + "/")) {
+                continue;
+            }
+
+            Object supplier = invoke(resources, get, arguments);
+
+            if (supplier == null && !before(directory).equals(directory)) {
+                Object[] there = arguments.clone();
+                there[1] = arguments[1].getClass().getMethod("withPath", String.class).invoke(arguments[1],
+                        before(directory) + path.substring(directory.length()));
+                supplier = invoke(resources, get, there);
+            }
+
+            return supplier == null ? null : worldEntry(loader, supplier, arguments[1], directory);
+        }
+
+        return null;
+    }
+
+    private static String before(String directory) {
+        return directory.startsWith("tags/") ? "tags/" + WorldDataMigration.directoryBefore(directory.substring(5))
+                : WorldDataMigration.directoryBefore(directory);
+    }
+
+    private static Object worldEntry(ClassLoader loader, Object supplier, Object file, String directory)
+            throws Throwable {
+        if (!String.valueOf(file).endsWith(".json")) {
+            return supplier;
+        }
+
+        return rewritten(loader, supplier, directory, json -> directory.startsWith("tags/") ? DataMigration.tag(json)
+                : DataMigration.isWanted(json, ModPacks::isInstalled)
+                        ? WorldData.entry(String.valueOf(file), directory, json) : null);
+    }
+
+    /** What kind of data a path holds that is rewritten for this game: recipe, tag, advancement, loot or none. */
     private static String kind(String path) {
-        for (String kind : new String[] { "recipe", "tags", "advancement" }) {
+        for (String kind : new String[] { "recipe", "tags", "advancement", "loot_table", "predicate",
+                "item_modifier", "loot_modifiers" }) {
             if (path.equals(kind) || path.startsWith(kind + "/")) {
                 return kind;
             }
         }
 
         return null;
-    }
-
-    /**
-     * The output a listing goes to, handed each file rewritten: recipes for
-     * this game, and none whose conditions fail; tags with their entries optional.
-     */
-    private static Object migratingOutput(ClassLoader loader, Object output, String kind) {
-        Class<?> outputType = output.getClass().getInterfaces().length > 0 ? findInterface(output.getClass(),
-                "net.minecraft.server.packs.PackResources$ResourceOutput") : null;
-
-        if (outputType == null) {
-            return output;
-        }
-
-        return Proxy.newProxyInstance(loader, new Class<?>[] { outputType }, (proxy, method, arguments) -> {
-            if (method.getName().equals("accept") && arguments != null && arguments.length == 2) {
-                Object supplier = migrated(loader, arguments[1], kind);
-
-                if (supplier != null) {
-                    invoke(output, method, new Object[] { arguments[0], supplier });
-                }
-
-                return null;
-            }
-
-            if (method.isDefault()) {
-                return java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, arguments);
-            }
-
-            return invoke(output, method, arguments);
-        });
     }
 
     private static Class<?> findInterface(Class<?> type, String name) {
@@ -337,7 +447,17 @@ public final class ModPacks {
      * that is not JSON is handed on as it is, for the game to report.
      */
     private static Object migrated(ClassLoader loader, Object supplier, String kind) throws Throwable {
-        boolean tag = kind.equals("tags");
+        return rewritten(loader, supplier, kind, json -> switch (kind) {
+            case "tags" -> DataMigration.tag(json);
+            case "advancement" -> DataMigration.advancement(json, ModPacks::isInstalled);
+            case "loot_table", "predicate", "item_modifier", "loot_modifiers" ->
+                    DataMigration.loot(json, ModPacks::isInstalled);
+            default -> DataMigration.recipe(json, ModPacks::isInstalled);
+        });
+    }
+
+    private static Object rewritten(ClassLoader loader, Object supplier, String kind,
+            java.util.function.UnaryOperator<com.google.gson.JsonElement> rewrite) throws Throwable {
         byte[] bytes;
 
         Class<?> supplierType = type(loader, "net.minecraft.server.packs.resources.IoSupplier");
@@ -351,11 +471,7 @@ public final class ModPacks {
         try {
             com.google.gson.JsonElement json = com.google.gson.JsonParser.parseString(
                     new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
-            com.google.gson.JsonElement rewritten = switch (kind) {
-                case "tags" -> DataMigration.tag(json);
-                case "advancement" -> DataMigration.advancement(json, ModPacks::isInstalled);
-                default -> DataMigration.recipe(json, ModPacks::isInstalled);
-            };
+            com.google.gson.JsonElement rewritten = rewrite.apply(json);
 
             if (rewritten == null) {
                 return null;

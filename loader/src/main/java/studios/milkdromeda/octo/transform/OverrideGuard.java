@@ -25,9 +25,15 @@ import org.objectweb.asm.Type;
  * returns, which for a tick is the block standing still that tick.
  *
  * <p>Methods that answer something are left as written: the game goes on to
- * use the answer, and no default stands in for a shape or a result.
+ * use the answer, and no default stands in for a shape or a result. What puts
+ * things in a new world is the exception. It answers whether it did, or where
+ * it would, and "nowhere" is an answer: the world goes without one flower, and
+ * not without the chunk, which the game never gets when a feature throws.
  */
 public final class OverrideGuard implements Transformer {
+    private static final String GENERATION = "net/minecraft/world/level/levelgen/";
+    private static final java.util.List<String> PLACES = java.util.List.of(GENERATION + "feature/Feature",
+            GENERATION + "placement/PlacementModifier", GENERATION + "feature/treedecorators/TreeDecorator");
     private static final String MIXIN = "Lorg/spongepowered/asm/mixin/Mixin;";
 
     private final MemberIndex index;
@@ -54,6 +60,8 @@ public final class OverrideGuard implements Transformer {
             return bytes;
         }
 
+        boolean places = PLACES.stream().anyMatch(type -> index.isSubtype(reader.getSuperName(), type)
+                || reader.getSuperName().equals("octo/game/level/OldFeature"));
         Set<String> candidates = new LinkedHashSet<>();
         boolean[] isMixin = { false };
 
@@ -69,7 +77,9 @@ public final class OverrideGuard implements Transformer {
                     String[] exceptions) {
                 if ((access & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE | Opcodes.ACC_ABSTRACT
                         | Opcodes.ACC_NATIVE | Opcodes.ACC_SYNTHETIC | Opcodes.ACC_BRIDGE)) == 0
-                        && !name.startsWith("<") && Type.getReturnType(descriptor) == Type.VOID_TYPE) {
+                        && !name.startsWith("<") && (Type.getReturnType(descriptor) == Type.VOID_TYPE
+                                || places && (descriptor.endsWith(")Z")
+                                        || descriptor.endsWith(")Ljava/util/stream/Stream;")))) {
                     candidates.add(name + descriptor);
                 }
 
@@ -92,7 +102,7 @@ public final class OverrideGuard implements Transformer {
             String name = method.substring(0, split);
             String descriptor = method.substring(split);
 
-            if (supertypes.stream().anyMatch(type -> type != null
+            if (places && !descriptor.endsWith(")V") || supertypes.stream().anyMatch(type -> type != null
                     && index.isDeclaredFrom(type, name, descriptor, OverrideGuard::isGame))) {
                 overrides.add(method);
             }

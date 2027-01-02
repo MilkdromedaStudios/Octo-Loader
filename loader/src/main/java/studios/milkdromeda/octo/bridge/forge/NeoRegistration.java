@@ -1,5 +1,6 @@
 package studios.milkdromeda.octo.bridge.forge;
 
+import studios.milkdromeda.octo.bridge.DataRegistries;
 import studios.milkdromeda.octo.util.Failures;
 import studios.milkdromeda.octo.util.OctoLog;
 
@@ -42,6 +43,7 @@ public final class NeoRegistration {
         step("register NeoForge's own content", () -> registerNeoForgeContent(loader));
         step("create the mods' registries", () -> call(find(loader, REGISTRIES + "RegistryManager"),
                 "postNewRegistryEvent"));
+        step("take the mods' registries filled from data", () -> DataRegistries.collect(loader));
         boolean unfrozen = step("unfreeze the registries", () -> call(gameData, "unfreezeData"));
         step("register the mods' content", () -> call(gameData, "postRegisterEvents"));
         // Forge mods' content too, while the registries are open.
@@ -65,10 +67,6 @@ public final class NeoRegistration {
         // finds nothing if this never ran.
         step("register the mods' capabilities", () -> call(find(loader,
                 "net.neoforged.neoforge.capabilities.CapabilityHooks"), "init"));
-
-        // And their packets: without them in NeoForge's table, the first
-        // packet a mod sends cannot be written and drops the player.
-        ModPayloads.setup(loader);
 
         // And on a client, their entity renderers: Registrate, and most mods,
         // register them when NeoForge asks, and nothing asked. Create's

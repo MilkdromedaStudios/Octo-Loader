@@ -68,6 +68,8 @@ public final class GameBridges {
     private final Map<String, Map<String, List<Ask>>> asked = new HashMap<>();
     private final Map<String, java.util.Set<String>> opened = new HashMap<>();
     private final Map<String, Bridge> reads = new HashMap<>();
+    /** The fields and calls whose names mean something else now. */
+    private final java.util.Set<String> renamed = new java.util.HashSet<>();
     private final Map<String, Bridge> writes = new HashMap<>();
     private final Map<String, List<Bridge>> conversions = new HashMap<>();
     private final Map<String, Bridge> supplies = new HashMap<>();
@@ -175,6 +177,11 @@ public final class GameBridges {
     /** The game classes that are changed themselves. */
     public boolean changes(String className) {
         return asked.containsKey(className) || opened.containsKey(className);
+    }
+
+    /** Whether the game's member of this name is not the one an older mod means by it. */
+    public boolean isSomethingElse(String owner, String name, String descriptor, boolean isField) {
+        return renamed.contains(owner + "." + name + (isField ? ":" : "") + descriptor);
     }
 
     /** What answers for reading a field; a {@code *} bridge takes the field's name. */
@@ -350,11 +357,14 @@ public final class GameBridges {
             private final List<String> members = new ArrayList<>();
             private String kind = Instead.Kind.CALL.name();
             private String descriptor = "";
+            private boolean always;
 
             @Override
             public void visit(String name, Object value) {
                 if (name.equals("descriptor")) {
                     descriptor = value.toString();
+                } else if (name.equals("always")) {
+                    always = Boolean.TRUE.equals(value);
                 }
             }
 
@@ -377,6 +387,12 @@ public final class GameBridges {
             public void visitEnd() {
                 for (String member : members) {
                     record(bridge, member, Instead.Kind.valueOf(kind), descriptor);
+
+                    if (always) {
+                        boolean isField = kind.equals(Instead.Kind.READ.name());
+                        renamed.add(member + (isField ? ":" : "") + (!descriptor.isEmpty() ? descriptor
+                                : isField ? bridge.result().getDescriptor() : bridge.descriptor()));
+                    }
                 }
             }
         };

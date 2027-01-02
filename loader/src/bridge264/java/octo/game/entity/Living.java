@@ -44,6 +44,7 @@ import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.Vec3;
 import octo.game.Hidden;
 import octo.game.util.Above;
+import studios.milkdromeda.octo.transform.bridge.Asks;
 import studios.milkdromeda.octo.transform.bridge.Instead;
 import studios.milkdromeda.octo.transform.bridge.Overridden;
 
@@ -63,6 +64,23 @@ public final class Living {
     private static final String PLAYER = "net/minecraft/world/entity/player/Player.";
 
     private Living() {
+    }
+
+    /**
+     * An attribute the game has given its own animals since, which a mod's
+     * were made without, at what it is for anything: an animal that could not
+     * be asked how far it is tempted from stopped thinking altogether.
+     */
+    @Asks("net/minecraft/world/entity/ai/attributes/AttributeSupplier.getValue(Lnet/minecraft/core/Holder;)D")
+    public static Double unset(net.minecraft.world.entity.ai.attributes.AttributeSupplier attributes,
+            Holder<net.minecraft.world.entity.ai.attributes.Attribute> attribute) {
+        return attributes.hasAttribute(attribute) ? null : attribute.value().getDefaultValue();
+    }
+
+    @Asks("net/minecraft/world/entity/ai/attributes/AttributeSupplier.getBaseValue(Lnet/minecraft/core/Holder;)D")
+    public static Double unsetBase(net.minecraft.world.entity.ai.attributes.AttributeSupplier attributes,
+            Holder<net.minecraft.world.entity.ai.attributes.Attribute> attribute) {
+        return unset(attributes, attribute);
     }
 
     // ------------------------------------------------------------- being hurt

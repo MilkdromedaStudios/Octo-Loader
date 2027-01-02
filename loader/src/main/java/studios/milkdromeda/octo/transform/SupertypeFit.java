@@ -1,7 +1,9 @@
 package studios.milkdromeda.octo.transform;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
@@ -32,6 +34,8 @@ import studios.milkdromeda.octo.util.OctoLog;
  * {@code LayeredOreFeature} extends it. It is implemented instead, the class
  * extends {@code Object}, and the constructor's call to the old superclass's
  * constructor becomes a call to {@code Object}'s.</li>
+ * <li>a method that was protected in the class is public in the interface,
+ * and the mod's own has to be for the game to call it.</li>
  * <li>a call names its owner's kind in the instruction, and the wrong one is
  * an {@code IncompatibleClassChangeError} where it runs. Every call is made
  * with the instruction the owner's kind now takes.</li>
@@ -84,6 +88,8 @@ public final class SupertypeFit implements Transformer {
             changed = true;
         }
 
+        changed |= openInherited(node);
+
         // Read only for its shape, the class's supertypes are all that is
         // wanted of it; its calls are fitted when it is on its way to being
         // defined, and fitting them asks about every class it calls.
@@ -100,6 +106,59 @@ public final class SupertypeFit implements Transformer {
         ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
         node.accept(writer);
         return writer.toByteArray();
+    }
+
+    /** Makes public what the class declares protected of an interface's methods. */
+    private boolean openInherited(ClassNode node) {
+        if ((node.access & Opcodes.ACC_INTERFACE) != 0) {
+            return false;
+        }
+
+        Set<String> declared = null;
+        boolean changed = false;
+
+        for (MethodNode method : node.methods) {
+            if ((method.access & Opcodes.ACC_PROTECTED) == 0 || (method.access & Opcodes.ACC_STATIC) != 0
+                    || method.name.charAt(0) == '<') {
+                continue;
+            }
+
+            if (declared == null) {
+                declared = new HashSet<>();
+                interfaceMethods(node.superName, declared, new HashSet<>());
+
+                for (String iface : node.interfaces) {
+                    interfaceMethods(iface, declared, new HashSet<>());
+                }
+            }
+
+            if (declared.contains(method.name + method.desc)) {
+                method.access = method.access & ~Opcodes.ACC_PROTECTED | Opcodes.ACC_PUBLIC;
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+
+    /** What the interfaces at and above a type declare. */
+    private void interfaceMethods(String type, Set<String> into, Set<String> seen) {
+        if (type == null || type.startsWith("java/") || !seen.add(type)) {
+            return;
+        }
+
+        MemberIndex.Shape shape = index.shape(type);
+
+        if (shape == null) {
+            return;
+        }
+
+        if (shape.isInterface()) {
+            into.addAll(shape.methods());
+        }
+
+        interfaceMethods(shape.superName(), into, seen);
+        shape.interfaces().forEach(iface -> interfaceMethods(iface, into, seen));
     }
 
     private boolean fitInterfaces(ClassNode node) {

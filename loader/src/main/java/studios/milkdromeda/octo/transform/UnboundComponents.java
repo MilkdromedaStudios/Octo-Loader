@@ -18,7 +18,10 @@ import org.objectweb.asm.Opcodes;
  *
  * <p>So {@code components()} answers an unbound holder with
  * {@link studios.milkdromeda.octo.bridge.LateComponents a view} of the
- * components it will have: empty until they are bound, and then theirs.
+ * components it will have: empty until they are bound, and then theirs. And
+ * {@code areComponentsBound()} says they are: all that asks is the codec of a
+ * stack, which would not read one in a recipe or a mod's own data, where the
+ * game's own recipes hold something else since.
  */
 public final class UnboundComponents implements Transformer {
     private static final String REFERENCE = "net/minecraft/core/Holder$Reference";
@@ -53,6 +56,17 @@ public final class UnboundComponents implements Transformer {
             @Override
             public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
                     String[] exceptions) {
+                if (hasField && name.equals("areComponentsBound") && descriptor.equals("()Z")) {
+                    MethodVisitor method = super.visitMethod(access, name, descriptor, signature, exceptions);
+                    method.visitCode();
+                    method.visitInsn(Opcodes.ICONST_1);
+                    method.visitInsn(Opcodes.IRETURN);
+                    method.visitMaxs(1, 1);
+                    method.visitEnd();
+                    changed[0] = true;
+                    return null;
+                }
+
                 if (!hasField || !name.equals("components") || !descriptor.equals("()L" + MAP + ";")
                         || (access & Opcodes.ACC_STATIC) != 0) {
                     return super.visitMethod(access, name, descriptor, signature, exceptions);
