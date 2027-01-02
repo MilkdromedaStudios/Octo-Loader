@@ -61,6 +61,8 @@ public final class GameBridges {
 
     private final Map<String, Bridge> calls = new HashMap<>();
     private final Map<String, Bridge> supers = new HashMap<>();
+    private final Map<String, Map<String, Bridge>> callsByName = new HashMap<>();
+    private final Map<String, Map<String, Bridge>> supersByName = new HashMap<>();
     private final Map<String, Super> superclasses = new HashMap<>();
     private final Map<String, List<OldForm>> oldForms = new HashMap<>();
     private final Map<String, Map<String, List<Ask>>> asked = new HashMap<>();
@@ -105,6 +107,44 @@ public final class GameBridges {
      */
     public Bridge call(String owner, String name, String descriptor) {
         return calls.get(owner + "." + name + descriptor);
+    }
+
+    /**
+     * What answers for a call, or for an override's to what it overrides, that
+     * names narrower types than the bridge does: a zombie renderer's is handed
+     * a zombie where every other is handed an entity.
+     *
+     * @param isA whether the first of two types is the second, or one below it
+     */
+    public Bridge wider(boolean above, String owner, String name, String descriptor,
+            java.util.function.BiPredicate<String, String> isA) {
+        Type[] given = null;
+
+        for (Map.Entry<String, Bridge> form : (above ? supersByName : callsByName)
+                .getOrDefault(owner + "." + name, Map.of()).entrySet()) {
+            if (given == null) {
+                given = Type.getArgumentTypes(descriptor);
+            }
+
+            Type[] taken = Type.getArgumentTypes(form.getKey());
+            boolean fits = taken.length == given.length;
+
+            for (int i = 0; fits && i < taken.length; i++) {
+                fits = taken[i].equals(given[i]) || taken[i].getSort() == Type.OBJECT
+                        && given[i].getSort() == Type.OBJECT
+                        && isA.test(given[i].getInternalName(), taken[i].getInternalName());
+            }
+
+            Type answered = Type.getReturnType(form.getKey());
+            Type wanted = Type.getReturnType(descriptor);
+
+            if (fits && (answered.equals(wanted) || answered.getSort() >= Type.ARRAY
+                    && wanted.getSort() >= Type.ARRAY)) {
+                return form.getValue();
+            }
+        }
+
+        return null;
     }
 
     /** What answers for the call an override makes to the method it overrides. */
@@ -348,8 +388,13 @@ public final class GameBridges {
                 // A constructor answers the object; the call it stands for answers nothing.
                 String descriptor = declared.isEmpty() ? bridge.descriptor() : declared;
                 calls.put(member + descriptor, bridge);
+                callsByName.computeIfAbsent(member, name -> new java.util.LinkedHashMap<>()).put(descriptor, bridge);
             }
-            case SUPER -> supers.put(member + (declared.isEmpty() ? bridge.descriptor() : declared), bridge);
+            case SUPER -> {
+                String descriptor = declared.isEmpty() ? bridge.descriptor() : declared;
+                supers.put(member + descriptor, bridge);
+                supersByName.computeIfAbsent(member, name -> new java.util.LinkedHashMap<>()).put(descriptor, bridge);
+            }
             case READ -> reads.put(member.endsWith(".*") ? member
                     : member + ":" + (declared.isEmpty() ? bridge.result().getDescriptor() : declared), bridge);
             case WRITE -> {

@@ -1,5 +1,7 @@
 package studios.milkdromeda.octo.bridge.client;
 
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.Map;
@@ -24,6 +26,80 @@ public final class LegacyQuads {
 
     private static final Map<ClassLoader, Game> GAMES = new ConcurrentHashMap<>();
 
+    /**
+     * The numbers each quad a mod made was made of. A mod writes into them
+     * after the quad is made, which changed the quad: Create moves a texture
+     * from one sprite to the next so. A record cannot be changed, so what it
+     * should be is read from here once it is drawn ({@link #settled}).
+     */
+    private static final Map<Key, int[]> MADE = new ConcurrentHashMap<>();
+    private static final ReferenceQueue<Object> GONE = new ReferenceQueue<>();
+
+    /** A quad itself, and not one that is equal to it. */
+    private static final class Key extends WeakReference<Object> {
+        private final int hash;
+
+        Key(Object quad, ReferenceQueue<Object> queue) {
+            super(quad, queue);
+            this.hash = System.identityHashCode(quad);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return this == other || other instanceof Key key && get() != null && get() == key.get();
+        }
+    }
+
+    private static int[] madeOf(Object quad) {
+        return MADE.isEmpty() ? null : MADE.get(new Key(quad, null));
+    }
+
+    private static Object remember(Object quad, int[] vertices) {
+        for (Object gone = GONE.poll(); gone != null; gone = GONE.poll()) {
+            MADE.remove(gone);
+        }
+
+        MADE.put(new Key(quad, GONE), vertices);
+        return quad;
+    }
+
+    /** The quad as its numbers say it is by now. */
+    public static Object settled(Object quad) {
+        int[] vertices = quad == null ? null : madeOf(quad);
+
+        if (vertices == null) {
+            return quad;
+        }
+
+        Game game = game(quad);
+
+        try {
+            boolean same = true;
+
+            for (int corner = 0; corner < 4 && same; corner++) {
+                Object position = game.position.invoke(quad, corner);
+                int at = corner * STRIDE;
+                same = Float.intBitsToFloat(vertices[at]) == (float) game.x.invoke(position)
+                        && Float.intBitsToFloat(vertices[at + 1]) == (float) game.y.invoke(position)
+                        && Float.intBitsToFloat(vertices[at + 2]) == (float) game.z.invoke(position)
+                        && (long) game.packedUV.invoke(quad, corner) == uv(vertices, at);
+            }
+
+            return same ? quad : game.make(vertices, game.direction.invoke(quad), game.materialInfo.invoke(quad));
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("could not read a quad's vertices", e);
+        }
+    }
+
+    private static long uv(int[] vertices, int at) {
+        return (long) vertices[at + 4] << 32 | (vertices[at + 5] & 0xFFFFFFFFL);
+    }
+
     private LegacyQuads() {
     }
 
@@ -33,6 +109,12 @@ public final class LegacyQuads {
 
         if (quad == null) {
             return out;
+        }
+
+        int[] made = madeOf(quad);
+
+        if (made != null) {
+            return made;
         }
 
         Game game = game(quad);
@@ -95,20 +177,9 @@ public final class LegacyQuads {
         Game game = GAMES.computeIfAbsent(loader, Game::new);
 
         try {
-            Object[] positions = new Object[4];
-            long[] uvs = new long[4];
-
-            for (int corner = 0; corner < 4; corner++) {
-                int at = corner * STRIDE;
-                positions[corner] = game.vector.newInstance(Float.intBitsToFloat(vertices[at]),
-                        Float.intBitsToFloat(vertices[at + 1]), Float.intBitsToFloat(vertices[at + 2]));
-                uvs[corner] = (long) vertices[at + 4] << 32 | (vertices[at + 5] & 0xFFFFFFFFL);
-            }
-
             Object face = direction != null ? direction : game.up;
             Object material = game.materialOf(sprite, tintIndex, shade);
-            return game.quad.newInstance(positions[0], positions[1], positions[2], positions[3], uvs[0], uvs[1],
-                    uvs[2], uvs[3], face, material);
+            return remember(game.make(vertices, face, material), vertices);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException("could not make a quad", e);
         }
@@ -199,6 +270,21 @@ public final class LegacyQuads {
             } catch (ReflectiveOperationException e) {
                 throw new IllegalStateException("this game's quads cannot be bridged", e);
             }
+        }
+
+        Object make(int[] vertices, Object face, Object material) throws ReflectiveOperationException {
+            Object[] positions = new Object[4];
+            long[] uvs = new long[4];
+
+            for (int corner = 0; corner < 4; corner++) {
+                int at = corner * STRIDE;
+                positions[corner] = vector.newInstance(Float.intBitsToFloat(vertices[at]),
+                        Float.intBitsToFloat(vertices[at + 1]), Float.intBitsToFloat(vertices[at + 2]));
+                uvs[corner] = uv(vertices, at);
+            }
+
+            return quad.newInstance(positions[0], positions[1], positions[2], positions[3], uvs[0], uvs[1], uvs[2],
+                    uvs[3], face, material);
         }
 
         Object material(Object quadValue, String part) {

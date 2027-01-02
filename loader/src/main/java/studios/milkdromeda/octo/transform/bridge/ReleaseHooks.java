@@ -20,6 +20,8 @@ import studios.milkdromeda.octo.transform.TransformContext;
 import studios.milkdromeda.octo.transform.Transformer;
 import studios.milkdromeda.octo.util.OctoLog;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -61,7 +63,12 @@ public final class ReleaseHooks implements Transformer {
 
         for (MethodNode method : node.methods) {
             if (method.instructions.size() > 0) {
-                for (GameBridges.Ask ask : asked.getOrDefault(method.name + method.desc, List.of())) {
+                List<GameBridges.Ask> asks = new ArrayList<>(asked.getOrDefault(method.name + method.desc, List.of()));
+                // Each is put before what is already there, so what may answer
+                // for the whole method goes last and is asked first.
+                asks.sort(Comparator.comparingInt(ask -> ask.after() ? 0 : ask.changes() >= 0 ? 1 : 2));
+
+                for (GameBridges.Ask ask : asks) {
                     if (ask.after()) {
                         askAfter(method, ask.bridge());
                     } else if (ask.changes() >= 0) {

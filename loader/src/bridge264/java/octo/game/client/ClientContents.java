@@ -8,6 +8,7 @@ import net.minecraft.client.core.registries.ClientRegistries;
 import net.minecraft.client.gui.screens.MenuScreens;
 import net.minecraft.client.particle.ParticleProvider;
 import net.minecraft.client.particle.ParticleResources;
+import net.minecraft.client.particle.SpriteSet;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
@@ -33,6 +34,7 @@ import studios.milkdromeda.octo.transform.bridge.Instead;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Function;
 
 /**
  * What a client shows a thing with: the game's registries of it since 26.4,
@@ -148,7 +150,8 @@ public final class ClientContents {
 
     @Instead("net/minecraft/client/particle/ParticleResources.register")
     public static void particle(ParticleResources particles, ParticleType<?> type, ParticleProvider<?> provider) {
-        put(BuiltInClientRegistries.PARTICLE_PROVIDER, BuiltInRegistries.PARTICLE_TYPE.getKey(type), provider);
+        put(BuiltInClientRegistries.PARTICLE_PROVIDER, BuiltInRegistries.PARTICLE_TYPE.getKey(type),
+                OldParticles.guarded(provider));
     }
 
     @Instead(value = "net/minecraft/client/particle/ParticleResources.register",
@@ -156,27 +159,31 @@ public final class ClientContents {
                     + "Lnet/minecraft/core/particles/ParticleType;"
                     + "Lnet/minecraft/client/particle/ParticleResources$SpriteParticleRegistration;)V")
     public static void spriteParticle(ParticleResources particles, ParticleType<?> type, Object provider) {
+        sprites(type, sprites -> Hidden.call(provider.getClass(), "create", provider, sprites));
+    }
+
+    static void sprites(ParticleType<?> type, Function<SpriteSet, ParticleProvider<?>> provider) {
         Identifier id = BuiltInRegistries.PARTICLE_TYPE.getKey(type);
         Map<Object, Object> sets = Hidden.read(ParticleResources.class, "SPRITE_SETS", null);
-        net.minecraft.client.particle.SpriteSet sprites;
+        SpriteSet sprites;
 
         try {
             var made = Class.forName("net.minecraft.client.particle.ParticleResources$MutableSpriteSet", true,
                     ParticleResources.class.getClassLoader()).getDeclaredConstructor();
             made.setAccessible(true);
-            sprites = (net.minecraft.client.particle.SpriteSet) made.newInstance();
+            sprites = (SpriteSet) made.newInstance();
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }
 
         sets.put(ResourceKey.create(ClientRegistries.PARTICLE_PROVIDER, id), sprites);
-        put(BuiltInClientRegistries.PARTICLE_PROVIDER, id,
-                Hidden.call(provider.getClass(), "create", provider, sprites));
+        put(BuiltInClientRegistries.PARTICLE_PROVIDER, id, OldParticles.guarded(provider.apply(sprites)));
     }
 
     /** The game wants a provider of every particle; a mod's without one is not shown. */
     @Asks("net/minecraft/client/particle/ParticleResources.buildProviderLookup()Ljava/util/Map;")
     public static Map<ParticleType<?>, ParticleProvider<?>> providers() {
+        octo.game.event.ClientSetup.particles();
         Map<ParticleType<?>, ParticleProvider<?>> out = new Reference2ObjectOpenHashMap<>();
 
         for (ParticleType<?> type : BuiltInRegistries.PARTICLE_TYPE) {

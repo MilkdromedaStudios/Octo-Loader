@@ -116,6 +116,11 @@ public final class GameEvents {
 
     /** Makes the event and posts it on the loaders' game buses. */
     public static Fired post(String name, Object... arguments) {
+        return postAny(name, new Object[][] { arguments });
+    }
+
+    /** The same for an event that took other things in other releases: the first it can be made of are. */
+    public static Fired postAny(String name, Object[]... shapes) {
         Class<?> neo = type(NEO + name);
         Class<?> forge = type(FORGE + name);
         boolean neoWants = neo != null && ForgeBuses.commonNeoBus().wants(neo);
@@ -125,8 +130,8 @@ public final class GameEvents {
             return Fired.NOTHING;
         }
 
-        Object made = neoWants ? make(neo, arguments) : null;
-        Object madeForge = forgeWants ? make(forge, arguments) : null;
+        Object made = neoWants ? makeAny(neo, shapes) : null;
+        Object madeForge = forgeWants ? makeAny(forge, shapes) : null;
 
         if (made != null) {
             ForgeBuses.commonNeoBus().postAny(made);
@@ -241,6 +246,18 @@ public final class GameEvents {
         }
     }
 
+    private static Object makeAny(Class<?> type, Object[]... shapes) {
+        for (Object[] arguments : shapes) {
+            Object made = make(type, arguments);
+
+            if (made != null) {
+                return made;
+            }
+        }
+
+        return null;
+    }
+
     private static Object make(Class<?> type, Object... arguments) {
         if (type == null) {
             return null;
@@ -254,7 +271,7 @@ public final class GameEvents {
         }
 
         try {
-            return maker.get().newInstance(arguments);
+            return maker.get().newInstance(asTaken(maker.get(), arguments));
         } catch (InvocationTargetException | InstantiationException | IllegalAccessException
                 | IllegalArgumentException e) {
             report(type.getName(), Failures.unwrap(e));
@@ -278,12 +295,39 @@ public final class GameEvents {
         Class<?>[] parameters = constructor.getParameterTypes();
 
         for (int i = 0; i < parameters.length; i++) {
-            if (arguments[i] != null && !parameters[i].isPrimitive() && !parameters[i].isInstance(arguments[i])) {
+            if (parameters[i].isPrimitive() ? !holds(parameters[i], arguments[i])
+                    : arguments[i] != null && !parameters[i].isInstance(arguments[i])) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /** Whether something is a value of a primitive type, or a number that can be made one. */
+    private static boolean holds(Class<?> primitive, Object value) {
+        return primitive == boolean.class ? value instanceof Boolean : primitive == char.class
+                ? value instanceof Character : value instanceof Number;
+    }
+
+    /** Numbers as the constructor takes them: how far something fell was a float, and is a double. */
+    private static Object[] asTaken(Constructor<?> constructor, Object[] arguments) {
+        Class<?>[] parameters = constructor.getParameterTypes();
+        Object[] out = arguments.clone();
+
+        for (int i = 0; i < out.length; i++) {
+            if (out[i] instanceof Number number) {
+                out[i] = switch (parameters[i].getName()) {
+                    case "float" -> number.floatValue();
+                    case "double" -> number.doubleValue();
+                    case "int" -> number.intValue();
+                    case "long" -> number.longValue();
+                    default -> number;
+                };
+            }
+        }
+
+        return out;
     }
 
     private static void report(String event, Throwable e) {

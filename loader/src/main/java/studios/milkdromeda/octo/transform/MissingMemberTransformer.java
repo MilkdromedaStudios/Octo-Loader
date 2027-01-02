@@ -121,6 +121,11 @@ public final class MissingMemberTransformer implements Transformer {
 
         Boolean hasField(String owner, String name, String descriptor);
 
+        /** The types of the owner's fields of this name, or none when they cannot be seen. */
+        default List<String> fieldTypes(String owner, String name) {
+            return List.of();
+        }
+
         /** @return whether the owner is an interface, or {@code null} when it is not here */
         Boolean isInterface(String owner);
 
@@ -282,12 +287,56 @@ public final class MissingMemberTransformer implements Transformer {
             return bytes;
         }
 
+        try {
+            return rewritten(className, bytes, context, false);
+        } catch (IllegalStateException e) {
+            // Two stack frames at one place: all there was between two jump
+            // targets was a write to a field that is gone.
+            return rewritten(className, bytes, context, true);
+        }
+    }
+
+    private byte[] rewritten(String className, byte[] bytes, TransformContext context, boolean spaced) {
         ClassReader reader = new ClassReader(bytes);
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
-        Rewriter rewriter = new Rewriter(writer, context, className);
+        Rewriter rewriter = new Rewriter(spaced ? new SpacedFrames(writer) : writer, context, className);
         rewriter.declare(reader);
         reader.accept(rewriter, 0);
         return rewriter.changed ? writer.toByteArray() : bytes;
+    }
+
+    /** Puts an instruction that does nothing between frames that nothing is left between. */
+    private static final class SpacedFrames extends ClassVisitor {
+        SpacedFrames(ClassVisitor writer) {
+            super(Opcodes.ASM9, writer);
+        }
+
+        @Override
+        public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
+                String[] exceptions) {
+            org.objectweb.asm.tree.MethodNode code = new org.objectweb.asm.tree.MethodNode(Opcodes.ASM9, access, name,
+                    descriptor, signature, exceptions) {
+                @Override
+                public void visitEnd() {
+                    boolean framed = false;
+
+                    for (org.objectweb.asm.tree.AbstractInsnNode insn : instructions.toArray()) {
+                        if (insn instanceof org.objectweb.asm.tree.FrameNode) {
+                            if (framed) {
+                                instructions.insertBefore(insn, new org.objectweb.asm.tree.InsnNode(Opcodes.NOP));
+                            }
+
+                            framed = true;
+                        } else if (insn.getOpcode() >= 0) {
+                            framed = false;
+                        }
+                    }
+
+                    accept(SpacedFrames.this.cv);
+                }
+            };
+            return code;
+        }
     }
 
     /**
@@ -369,6 +418,37 @@ public final class MissingMemberTransformer implements Transformer {
     private static final String HOLDER_D = "L" + HOLDER + ";";
 
     /** Whether a type is one the game could have started handing out holders of: a class of its own or a mod's. */
+    /**
+     * The instruction that makes one kind of number another, or {@code -1}:
+     * the game has moved whole families of its methods from {@code float} to
+     * {@code double}, {@code Mth.sin} among them.
+     */
+    private static int numberCast(Type from, Type to) {
+        return switch (from.getDescriptor() + to.getDescriptor()) {
+            case "IJ" -> Opcodes.I2L;
+            case "IF" -> Opcodes.I2F;
+            case "ID" -> Opcodes.I2D;
+            case "JI" -> Opcodes.L2I;
+            case "JF" -> Opcodes.L2F;
+            case "JD" -> Opcodes.L2D;
+            case "FI" -> Opcodes.F2I;
+            case "FJ" -> Opcodes.F2L;
+            case "FD" -> Opcodes.F2D;
+            case "DI" -> Opcodes.D2I;
+            case "DJ" -> Opcodes.D2L;
+            case "DF" -> Opcodes.D2F;
+            default -> -1;
+        };
+    }
+
+    /** Whether a number given as one type can be passed as the other with nothing lost that matters. */
+    private static boolean widens(Type from, Type to) {
+        return switch (from.getDescriptor() + to.getDescriptor()) {
+            case "IJ", "IF", "ID", "JD", "FD" -> true;
+            default -> false;
+        };
+    }
+
     private static boolean isHeldValue(Type type) {
         return type.getSort() == Type.OBJECT && !type.getDescriptor().equals(HOLDER_D)
                 && !type.getInternalName().startsWith("java/") && !type.getInternalName().startsWith(HOLDER);
@@ -661,6 +741,10 @@ public final class MissingMemberTransformer implements Transformer {
             // whose result needs a cast cannot stand in for the original here.
             String compatible = compatibleOverload(owner, handle.getName(), handle.getDesc(),
                     tag == Opcodes.H_INVOKESTATIC, false);
+
+            if (compatible == null) {
+                compatible = widerOverload(owner, handle.getName(), handle.getDesc(), tag == Opcodes.H_INVOKESTATIC);
+            }
 
             if (compatible != null) {
                 changed = true;
@@ -1116,7 +1200,8 @@ public final class MissingMemberTransformer implements Transformer {
                             callThroughHolders(opcode, owner, candidateName, descriptor, held, isInterface);
                             changed = true;
                             record(context, owner, name + descriptor, className,
-                                    "it is " + candidateName + held + " now, taking holders");
+                                    "it is " + candidateName + held + " now"
+                                            + (held.contains(HOLDER) ? ", taking holders" : ""));
                             return;
                         }
                     }
@@ -1365,7 +1450,8 @@ public final class MissingMemberTransformer implements Transformer {
 
                 /**
                  * The overload of a method that differs only in taking, or
-                 * answering, holders where the call has the things themselves.
+                 * answering, holders where the call has the things themselves,
+                 * or a wider number than the call's.
                  *
                  * @return its descriptor, or {@code null} when there is none or more than one
                  */
@@ -1389,7 +1475,8 @@ public final class MissingMemberTransformer implements Transformer {
                                 continue;
                             }
 
-                            if (parameters[i].getDescriptor().equals(HOLDER_D) && isHeldValue(arguments[i])) {
+                            if (parameters[i].getDescriptor().equals(HOLDER_D) && isHeldValue(arguments[i])
+                                    || widens(arguments[i], parameters[i])) {
                                 differs = true;
                             } else {
                                 fits = false;
@@ -1400,9 +1487,9 @@ public final class MissingMemberTransformer implements Transformer {
 
                         if (fits && !answers.equals(returned)) {
                             if (name.charAt(0) != '<' && answers.getDescriptor().equals(HOLDER_D)
-                                    && isHeldValue(returned)) {
+                                    && isHeldValue(returned) || numberCast(answers, returned) >= 0) {
                                 differs = true;
-                            } else {
+                            } else if (!(name.charAt(0) != '<' && returned.getSort() == Type.VOID)) {
                                 fits = false;
                             }
                         }
@@ -1443,7 +1530,9 @@ public final class MissingMemberTransformer implements Transformer {
                     for (int i = 0; i < arguments.length; i++) {
                         super.visitVarInsn(arguments[i].getOpcode(Opcodes.ILOAD), slots[i]);
 
-                        if (!parameters[i].equals(arguments[i])) {
+                        if (numberCast(arguments[i], parameters[i]) >= 0) {
+                            super.visitInsn(numberCast(arguments[i], parameters[i]));
+                        } else if (!parameters[i].equals(arguments[i])) {
                             super.visitMethodInsn(Opcodes.INVOKESTATIC, "studios/milkdromeda/octo/bridge/Holders", "of",
                                     "(Ljava/lang/Object;)Ljava/lang/Object;", false);
                             super.visitTypeInsn(Opcodes.CHECKCAST, HOLDER);
@@ -1457,8 +1546,13 @@ public final class MissingMemberTransformer implements Transformer {
 
                     repairShape(opcode, owner, name, held, isInterface);
                     Type returned = Type.getReturnType(descriptor);
+                    Type answers = Type.getReturnType(held);
 
-                    if (!Type.getReturnType(held).equals(returned)) {
+                    if (numberCast(answers, returned) >= 0) {
+                        super.visitInsn(numberCast(answers, returned));
+                    } else if (returned.getSort() == Type.VOID) {
+                        adaptResult(answers, returned);
+                    } else if (!answers.equals(returned)) {
                         super.visitMethodInsn(Opcodes.INVOKEINTERFACE, HOLDER, "value", "()Ljava/lang/Object;", true);
                         super.visitTypeInsn(Opcodes.CHECKCAST, returned.getInternalName());
                     }
@@ -2249,6 +2343,53 @@ public final class MissingMemberTransformer implements Transformer {
                         }
                     }
 
+                    // A number kept as another kind of number: fallDistance is
+                    // a double since 1.21.5.
+                    for (String other : descriptor.length() == 1 && "IJFD".contains(descriptor)
+                            ? new String[] { "D", "J", "F", "I" } : new String[0]) {
+                        if (other.equals(descriptor) || !Boolean.TRUE.equals(lookup.hasField(owner, name, other))
+                                || fieldInaccessible(owner, name, other)) {
+                            continue;
+                        }
+
+                        boolean reads = opcode == Opcodes.GETFIELD || opcode == Opcodes.GETSTATIC;
+                        Type mine = Type.getType(descriptor);
+                        Type its = Type.getType(other);
+
+                        if (!reads) {
+                            super.visitInsn(numberCast(mine, its));
+                        }
+
+                        super.visitFieldInsn(opcode, owner, name, other);
+
+                        if (reads) {
+                            super.visitInsn(numberCast(its, mine));
+                        }
+
+                        changed = true;
+                        record(context, owner, name, className, "it is a " + its.getClassName() + " now");
+                        return;
+                    }
+
+                    // Kept as a narrower type of what it was: InteractionResult.SUCCESS
+                    // is an InteractionResult.Success since 1.21.2, and every block
+                    // that answered with it answered nothing.
+                    if ((opcode == Opcodes.GETSTATIC || opcode == Opcodes.GETFIELD)
+                            && Type.getType(descriptor).getSort() == Type.OBJECT) {
+                        for (String narrower : lookup.fieldTypes(owner, name)) {
+                            if (Type.getType(narrower).getSort() == Type.OBJECT
+                                    && !fieldInaccessible(owner, name, narrower)
+                                    && lookup.isAssignable(Type.getType(narrower).getInternalName(),
+                                            Type.getType(descriptor).getInternalName())) {
+                                super.visitFieldInsn(opcode, owner, name, narrower);
+                                changed = true;
+                                record(context, owner, name, className, "it is a "
+                                        + Type.getType(narrower).getClassName() + " now");
+                                return;
+                            }
+                        }
+                    }
+
                     // A constant moved to the class's plural holder: IntProvider.CODEC
                     // is IntProviders.CODEC since 26.x.
                     if (opcode == Opcodes.GETSTATIC && lookup.guards(owner + "s")
@@ -2743,6 +2884,33 @@ public final class MissingMemberTransformer implements Transformer {
 
                 for (int i = 0; i < parameters.length && fits; i++) {
                     fits = accepts(parameters[i], arguments[i]);
+                }
+
+                if (fits) {
+                    return candidate;
+                }
+            }
+
+            return null;
+        }
+
+        /** The overload taking wider numbers than a method reference gives, which the reference widens itself. */
+        private String widerOverload(String owner, String name, String descriptor, boolean wantsStatic) {
+            Type[] arguments = Type.getArgumentTypes(descriptor);
+
+            for (String candidate : lookup.overloads(owner, name)) {
+                Type[] parameters = Type.getArgumentTypes(candidate);
+
+                if (parameters.length != arguments.length
+                        || !Type.getReturnType(candidate).equals(Type.getReturnType(descriptor))
+                        || !Boolean.valueOf(wantsStatic).equals(lookup.isStatic(owner, name, candidate))) {
+                    continue;
+                }
+
+                boolean fits = true;
+
+                for (int i = 0; i < parameters.length && fits; i++) {
+                    fits = accepts(parameters[i], arguments[i]) || widens(arguments[i], parameters[i]);
                 }
 
                 if (fits) {
@@ -3301,6 +3469,11 @@ public final class MissingMemberTransformer implements Transformer {
         @Override
         public Boolean hasField(String owner, String name, String descriptor) {
             return index.hasField(owner, name, descriptor);
+        }
+
+        @Override
+        public List<String> fieldTypes(String owner, String name) {
+            return index.fieldTypes(owner, name);
         }
 
         @Override

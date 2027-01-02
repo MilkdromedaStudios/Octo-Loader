@@ -1,13 +1,17 @@
 package octo.game.client;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.ExternalTextureProvider;
 import net.minecraft.client.renderer.texture.ReloadableTexture;
+import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureContents;
 import net.minecraft.client.renderer.texture.TextureHandle;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.client.renderer.texture.TextureProvider;
 import net.minecraft.client.renderer.texture.TextureResources;
+import net.minecraft.client.resources.model.ModelManager;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ResourceManager;
 import studios.milkdromeda.octo.transform.bridge.Asks;
@@ -18,6 +22,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 /** The textures mods keep themselves, among those the game makes from its packs. */
 public final class Textures {
@@ -59,6 +64,60 @@ public final class Textures {
         return null;
     }
 
+    /** An atlas, which mods name by its texture as well as by what it is called. */
+    @Instead("net/minecraft/client/resources/model/ModelManager.getAtlas")
+    public static TextureAtlas atlas(ModelManager models, Identifier id) {
+        TextureAtlas[] found = new TextureAtlas[2];
+        Minecraft.getInstance().getAtlasManager().forEach((name, atlas) -> {
+            if (name.equals(id) || atlas.location().equals(id)) {
+                found[0] = atlas;
+            }
+
+            if (atlas.location().equals(TextureAtlas.LOCATION_BLOCKS)) {
+                found[1] = atlas;
+            }
+        });
+        return found[0] == null ? found[1] : found[0];
+    }
+
+    @Instead(value = "net/minecraft/world/inventory/InventoryMenu.BLOCK_ATLAS", kind = Instead.Kind.READ)
+    public static Identifier blocks() {
+        return TextureAtlas.LOCATION_BLOCKS;
+    }
+
+    @Instead("net/minecraft/client/Minecraft.getTextureAtlas")
+    public static Function<Identifier, TextureAtlasSprite> atlas(Minecraft minecraft, Identifier id) {
+        return sprite -> atlas(minecraft.getModelManager(), id).getSprite(sprite);
+    }
+
+    /** What a texture is registered as; one that is not is, from here on. */
+    static Identifier id(AbstractTexture texture) {
+        for (Map.Entry<Identifier, AbstractTexture> added : ADDED.entrySet()) {
+            if (added.getValue() == texture) {
+                return added.getKey();
+            }
+        }
+
+        if (texture instanceof Shown shown && shown.id != null) {
+            return shown.id;
+        }
+
+        Identifier id = Identifier.fromNamespaceAndPath("octo", "texture/" + System.identityHashCode(texture));
+        register(Minecraft.getInstance().getTextureManager(), id, texture);
+        return id;
+    }
+
+    @Instead("net/minecraft/client/renderer/texture/TextureManager.getTexture")
+    public static AbstractTexture texture(TextureManager textures, Identifier id) {
+        AbstractTexture texture = texture(textures.getTexture(id));
+
+        if (texture instanceof Shown shown) {
+            shown.id = id;
+        }
+
+        return texture;
+    }
+
     @Converts
     public static AbstractTexture texture(TextureHandle handle) {
         return handle instanceof AbstractTexture texture ? texture : handle == null ? null : new Shown(handle);
@@ -66,6 +125,8 @@ public final class Textures {
 
     /** One of the game's own, for a mod that asks for it. */
     private static final class Shown extends AbstractTexture {
+        private Identifier id;
+
         Shown(TextureHandle handle) {
             this.textureView = handle.textureView();
             this.texture = handle instanceof TextureResources resources ? resources.texture()

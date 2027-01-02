@@ -191,6 +191,11 @@ public final class LegacyModels {
         final Method solid;
         final Method cutout;
         final Method translucent;
+        final Class<?> renderType;
+        final Method quadMaterial;
+        final Method quadLayer;
+        /** Whether models tell their layers one by one, or only which one they are drawn with as a whole. */
+        final boolean layersAreTold;
 
         Game(ClassLoader loader) {
             this.loader = loader;
@@ -230,8 +235,21 @@ public final class LegacyModels {
                 solid = renderTypes.getMethod("solidMovingBlock");
                 cutout = renderTypes.getMethod("cutoutMovingBlock");
                 translucent = renderTypes.getMethod("translucentMovingBlock");
+                renderType = type("net.minecraft.client.renderer.rendertype.RenderType");
+                quadMaterial = quad.getMethod("materialInfo");
+                quadLayer = quadMaterial.getReturnType().getMethod("layer");
+                layersAreTold = present(loader, "octo.game.client.OldModelCalls");
             } catch (ReflectiveOperationException e) {
                 throw new IllegalStateException("this game's block models cannot be bridged", e);
+            }
+        }
+
+        private static boolean present(ClassLoader loader, String name) {
+            try {
+                Class.forName(name, false, loader);
+                return true;
+            } catch (ClassNotFoundException e) {
+                return false;
             }
         }
 
@@ -258,13 +276,14 @@ public final class LegacyModels {
                     Object consumer = buffers == null ? null : buffer(buffers, renderTypeOf(model));
                     int[] ints = ints(args);
                     draw(model, first(args, poseStack), consumer, ints.length > 0 ? ints[0] : FULL_BRIGHT,
-                            ints.length > 1 ? ints[1] : NO_OVERLAY, 1f, 1f, 1f, true);
+                            ints.length > 1 ? ints[1] : NO_OVERLAY, 1f, 1f, 1f, true,
+                            new About(state, about(args).data(), null));
                     yield null;
                 }
                 case "BlockRenderDispatcher.renderBatched", "BlockRenderDispatcher.renderBreakingTexture" -> {
                     Object state = first(args, blockState);
                     draw(model(state), first(args, poseStack), first(args, vertexConsumer), FULL_BRIGHT, NO_OVERLAY,
-                            1f, 1f, 1f, true);
+                            1f, 1f, 1f, true, about(args));
                     yield null;
                 }
                 case "ModelBlockRenderer.tesselateBlock", "ModelBlockRenderer.tesselateWithAO",
@@ -273,7 +292,7 @@ public final class LegacyModels {
                     model = model != null ? model : model(first(args, blockState));
                     int[] ints = ints(args);
                     draw(model, first(args, poseStack), first(args, vertexConsumer), FULL_BRIGHT,
-                            ints.length > 0 ? ints[ints.length - 1] : NO_OVERLAY, 1f, 1f, 1f, false);
+                            ints.length > 0 ? ints[ints.length - 1] : NO_OVERLAY, 1f, 1f, 1f, false, about(args));
                     yield null;
                 }
                 case "ModelBlockRenderer.renderModel" -> {
@@ -285,7 +304,7 @@ public final class LegacyModels {
                     draw(model, where != null ? where : first(args, poseStack), first(args, vertexConsumer),
                             ints.length > 0 ? ints[0] : FULL_BRIGHT, ints.length > 1 ? ints[1] : NO_OVERLAY,
                             floats.length > 0 ? floats[0] : 1f, floats.length > 1 ? floats[1] : 1f,
-                            floats.length > 2 ? floats[2] : 1f, true);
+                            floats.length > 2 ? floats[2] : 1f, true, about(args));
                     yield null;
                 }
                 default -> null;
@@ -299,7 +318,44 @@ public final class LegacyModels {
             }
 
             Object set = modelSet.invoke(modelManager.invoke(minecraft.invoke(null)));
-            return modelForState.invoke(set, state);
+            return unwrapped(modelForState.invoke(set, state));
+        }
+
+        /** The mod's own model, where the game draws a mod's. */
+        private static Object unwrapped(Object model) {
+            return model instanceof Drawing.Wrapped wrapped ? wrapped.theirs() : model;
+        }
+
+        /** What a model is asked about, as far as what it is drawn for says. */
+        private record About(Object state, Object data, Object type) {
+            static final About NOTHING = new About(null, null, null);
+        }
+
+        private About about(Object[] args) {
+            Object data = null;
+            Object type = null;
+
+            for (Object arg : args) {
+                if (arg != null && arg.getClass().getSimpleName().equals("ModelData")) {
+                    data = arg;
+                } else if (renderType.isInstance(arg)) {
+                    type = arg;
+                }
+            }
+
+            return new About(first(args, blockState), data, type);
+        }
+
+        /** Whether a quad of the game's belongs to what is drawn now, which is one of its layers or all of them. */
+        private boolean drawnWith(Object quad, Object type) throws ReflectiveOperationException {
+            if (type == null) {
+                return true;
+            }
+
+            String wanted = type == solid.invoke(null) ? "SOLID" : type == cutout.invoke(null) ? "CUTOUT"
+                    : type == translucent.invoke(null) ? "TRANSLUCENT" : null;
+            return wanted == null || String.valueOf(quadLayer.invoke(quadMaterial.invoke(quad))).equals(wanted)
+                    || !layersAreTold;
         }
 
         Object renderTypeOf(Object model) {
@@ -318,7 +374,7 @@ public final class LegacyModels {
         }
 
         List<Object> quads(Object model, Object side) {
-            List<Object> own = ownQuads(model, side);
+            List<Object> own = ownQuads(model, side, About.NOTHING);
 
             if (own != null) {
                 return own;
@@ -354,8 +410,8 @@ public final class LegacyModels {
          * @return null when the model is this game's, or is already being
          *         asked: its own method calling back through a shim lands here
          */
-        List<Object> ownQuads(Object model, Object side) {
-            Method own = model == null ? null : ownQuadsMethod(model.getClass());
+        List<Object> ownQuads(Object model, Object side, About about) {
+            Method own = model == null ? null : ownQuadsMethod(model.getClass(), about.type() != null);
 
             if (own == null || !ASKING.get().add(model)) {
                 return null;
@@ -363,10 +419,17 @@ public final class LegacyModels {
 
             try {
                 Object random = randomCreate.invoke(null, 42L);
-                Object[] args = own.getParameterCount() == 3 ? new Object[] { null, side, random }
-                        : new Object[] { null, side, random, emptyModelData(), null };
-                Object quads = own.invoke(model, args);
-                return quads instanceof List<?> list ? new ArrayList<>(list) : new ArrayList<>();
+                Object[] args = own.getParameterCount() == 3 ? new Object[] { about.state(), side, random }
+                        : new Object[] { about.state(), side, random,
+                                about.data() != null ? about.data() : emptyModelData(own.getParameterTypes()[3]),
+                                about.type() };
+                List<Object> quads = new ArrayList<>();
+
+                if (own.invoke(model, args) instanceof List<?> list) {
+                    list.forEach(quad -> quads.add(LegacyQuads.settled(quad)));
+                }
+
+                return quads;
             } catch (ReflectiveOperationException | RuntimeException e) {
                 LOG.debug("could not read the quads of a {}: {}", model.getClass().getName(), e.toString());
                 return new ArrayList<>();
@@ -376,13 +439,19 @@ public final class LegacyModels {
         }
 
         private final Map<Class<?>, java.util.Optional<Method>> ownQuads = new ConcurrentHashMap<>();
+        private final Map<Class<?>, java.util.Optional<Method>> ownLongQuads = new ConcurrentHashMap<>();
 
         Method ownQuadsMethod(Class<?> type) {
-            return ownQuads.computeIfAbsent(type, ignored -> {
+            return ownQuadsMethod(type, false);
+        }
+
+        /** @param wanting whether the form told of a render type is the better one */
+        Method ownQuadsMethod(Class<?> type, boolean wanting) {
+            return (wanting ? ownLongQuads : ownQuads).computeIfAbsent(type, ignored -> {
                 Class<?> direction = sides[1].getClass().isEnum() ? sides[1].getClass()
                         : sides[1].getClass().getSuperclass();
 
-                for (int arity : new int[] { 3, 5 }) {
+                for (int arity : wanting ? new int[] { 5, 3 } : new int[] { 3, 5 }) {
                     for (Method method : type.getMethods()) {
                         if (method.getName().equals("getQuads") && method.getParameterCount() == arity
                                 && method.getParameterTypes()[1] == direction
@@ -427,10 +496,9 @@ public final class LegacyModels {
             }).orElse(null);
         }
 
-        private Object emptyModelData() {
+        private static Object emptyModelData(Class<?> type) {
             try {
-                return Class.forName("net.neoforged.neoforge.client.model.data.ModelData", true, loader)
-                        .getField("EMPTY").get(null);
+                return type.getField("EMPTY").get(null);
             } catch (ReflectiveOperationException | LinkageError e) {
                 return null;
             }
@@ -453,7 +521,8 @@ public final class LegacyModels {
 
         /** Every quad of the model, on every side and on none, written into the consumer at the pose. */
         void draw(Object model, Object where, Object consumer, int light, int overlay, float red, float green,
-                float blue, boolean shade) throws ReflectiveOperationException {
+                float blue, boolean shade, About about) throws ReflectiveOperationException {
+            model = unwrapped(model);
 
             if (model == null || consumer == null || !vertexConsumer.isInstance(consumer)) {
                 return;
@@ -464,7 +533,7 @@ public final class LegacyModels {
 
             if (ownQuadsMethod(model.getClass()) != null) {
                 for (Object side : sides) {
-                    List<Object> quads = ownQuads(model, side);
+                    List<Object> quads = ownQuads(model, side, about);
 
                     for (Object quad : quads == null ? List.of() : quads) {
                         float brightness = shade ? shadeOf(quadDirection.invoke(quad)) : 1f;
@@ -486,6 +555,10 @@ public final class LegacyModels {
             for (Object part : parts) {
                 for (Object side : sides) {
                     for (Object quad : (List<?>) quadsOnSide.invoke(part, side)) {
+                        if (!drawnWith(quad, about.type())) {
+                            continue;
+                        }
+
                         float brightness = shade ? shadeOf(quadDirection.invoke(quad)) : 1f;
                         put(consumer, at, quad, red, green, blue, 1f, light, overlay, brightness);
                     }

@@ -76,6 +76,11 @@ public final class NeoRegistration {
         // first to come into view ended the game.
         if (studios.milkdromeda.octo.runtime.OctoRuntime.isRunning()
                 && studios.milkdromeda.octo.runtime.OctoRuntime.get().side() == studios.milkdromeda.octo.mod.Side.CLIENT) {
+            // Their models' shapes first: a renderer bakes the one it draws with.
+            step("register the mods' model layers", () -> net.neoforged.fml.ModLoader.postEventWrapContainerInModOrder(
+                    (net.neoforged.bus.api.Event) find(loader,
+                            "net.neoforged.neoforge.client.event.EntityRenderersEvent$RegisterLayerDefinitions")
+                            .getConstructor().newInstance()));
             step("register the mods' entity renderers", () -> net.neoforged.fml.ModLoader.postEventWrapContainerInModOrder(
                     (net.neoforged.bus.api.Event) find(loader,
                             "net.neoforged.neoforge.client.event.EntityRenderersEvent$RegisterRenderers")

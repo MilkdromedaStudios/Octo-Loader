@@ -463,6 +463,12 @@ public final class OctoLauncher {
         installVersionAdapters(phantoms, classLoader);
         installGameGapBypass(mods, classLoader);
         installAccessRules(mods, classLoader);
+
+        // After the rules, which give the game's classes the loaders' extensions.
+        if (memberIndex != null) {
+            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.ExtensionBodies(memberIndex));
+        }
+
         installExitCover(classLoader);
 
         // Anything read about a class while the transformers were still being
@@ -1033,6 +1039,8 @@ public final class OctoLauncher {
         // before the bypass, which would otherwise skip every old drawing call.
         if (translated && context.side() == Side.CLIENT) {
             classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.LegacyScreenBridge(shape));
+            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.KeyNumbers(shape));
+            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.LateMinecraft());
             classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.LegacyInputBridge(shape));
         }
 
@@ -1052,7 +1060,8 @@ public final class OctoLauncher {
 
             if (context.side() == Side.CLIENT) {
                 classLoader.addGlobalTransformer(new LegacyRendererBridge());
-                classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.GlContextGuard());
+                classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.GlContextGuard(
+                        release != null));
             }
 
             sinceBridge.forEach(classLoader::addGlobalTransformer);
@@ -1072,6 +1081,7 @@ public final class OctoLauncher {
             classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.ModAttributesHook());
             classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.EntityRendererGuard());
             classLoader.addGlobalTransformer(new FinalOverrides(index));
+            classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.ApiNests());
             openTypes = new OpenTypes(extendedByMods(mods));
             classLoader.addGlobalTransformer(openTypes);
             classLoader.addGlobalTransformer(new SupertypeFit(index, false));

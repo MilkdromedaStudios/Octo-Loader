@@ -87,8 +87,7 @@ public final class Entities {
     }
 
     /** Entities drawn whether or not their box is in view: what {@code noCulling} said on each until 1.21.2. */
-    private static final java.util.Set<Entity> ALWAYS_DRAWN = java.util.Collections.synchronizedSet(
-            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
+    private static final octo.game.util.WeakSet<Entity> ALWAYS_DRAWN = new octo.game.util.WeakSet<>();
 
     @Instead(value = "net/minecraft/world/entity/Entity.noCulling", kind = Instead.Kind.WRITE)
     public static void alwaysDrawn(Entity entity, boolean always) {

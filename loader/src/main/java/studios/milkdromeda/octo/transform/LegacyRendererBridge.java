@@ -208,8 +208,10 @@ public final class LegacyRendererBridge implements Transformer {
                 submit.visitVarInsn(Opcodes.ALOAD, 1);
                 submit.visitVarInsn(Opcodes.ALOAD, 2);
                 submit.visitVarInsn(Opcodes.ALOAD, 3);
+                submit.visitVarInsn(Opcodes.ALOAD, 4);
                 submit.visitMethodInsn(Opcodes.INVOKESTATIC, HELPER, "submitEntity",
-                        "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", false);
+                        "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V",
+                        false);
                 submit.visitInsn(Opcodes.RETURN);
                 submit.visitMaxs(0, 0);
                 submit.visitEnd();

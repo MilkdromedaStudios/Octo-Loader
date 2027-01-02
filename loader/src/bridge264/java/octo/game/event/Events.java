@@ -24,6 +24,15 @@ public final class Events {
         return GameEvents.post("client.event." + name, arguments);
     }
 
+    /** One that took other things in other releases: each list of them in turn. */
+    public static Fired clientAny(String name, Object[]... shapes) {
+        return GameEvents.postAny("client.event." + name, shapes);
+    }
+
+    public static Object[] of(Object... arguments) {
+        return arguments;
+    }
+
     public static boolean clientWanted(String name) {
         return GameEvents.wanted("client.event." + name);
     }

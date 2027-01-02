@@ -664,6 +664,19 @@ public final class ReleaseCalls implements Transformer {
             }
         }
 
+        return wider(false, owner, name, descriptor, isStatic);
+    }
+
+    private GameBridges.Bridge wider(boolean above, String owner, String name, String descriptor, boolean isStatic) {
+        for (String type : lineage(owner)) {
+            GameBridges.Bridge bridge = bridges.wider(above, type, name,
+                    isStatic ? descriptor : "(L" + type + ";" + descriptor.substring(1), game::isSubtype);
+
+            if (bridge != null) {
+                return bridge;
+            }
+        }
+
         return null;
     }
 
@@ -676,7 +689,7 @@ public final class ReleaseCalls implements Transformer {
             }
         }
 
-        return null;
+        return wider(true, owner, name, descriptor, false);
     }
 
     /** The form of a method the game has now that an old call's arguments can be made into. */

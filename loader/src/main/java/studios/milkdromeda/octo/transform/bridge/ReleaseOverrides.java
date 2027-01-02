@@ -111,15 +111,37 @@ public final class ReleaseOverrides implements Transformer {
         boolean isInterface = (reader.getAccess() & Opcodes.ACC_INTERFACE) != 0;
         Map<Method, GameBridges.OldForm> spelled = new LinkedHashMap<>();
 
+        // The old forms a method of this class spells with narrower types.
+        Map<GameBridges.OldForm, Method> narrowed = new LinkedHashMap<>();
+
         for (Method method : isInterface ? List.<Method>of() : declared) {
+            if ((method.access() & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) != 0) {
+                continue;
+            }
+
             for (GameBridges.OldForm form : bridges.oldForms(method.name())) {
-                if (form.descriptor().equals(method.descriptor())
-                        && (method.access() & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) == 0
-                        && parents.stream().anyMatch(parent -> game.isSubtype(parent, form.owner()))) {
+                if (parents.stream().noneMatch(parent -> game.isSubtype(parent, form.owner()))) {
+                    continue;
+                }
+
+                if (form.descriptor().equals(method.descriptor())) {
                     spelled.put(method, form);
                     missed.remove(method);
+                } else if (isNarrower(method.descriptor(), form.descriptor())) {
+                    narrowed.put(form, method);
                 }
             }
+        }
+
+        // Overriding the narrower method of a class of the game's between, a
+        // mod's had no need of the form itself: that class called the one from
+        // the other, and does not any more.
+        narrowed.keySet().removeIf(form -> taken.contains(form.name() + form.descriptor()));
+
+        for (Map.Entry<GameBridges.OldForm, Method> one : narrowed.entrySet()) {
+            spelled.put(new Method(one.getKey().name(), one.getKey().descriptor(), Opcodes.ACC_PUBLIC), one.getKey());
+            taken.add(one.getKey().name() + one.getKey().descriptor());
+            missed.remove(one.getValue());
         }
 
         if (missed.isEmpty() && spelled.isEmpty()) {
@@ -147,6 +169,7 @@ public final class ReleaseOverrides implements Transformer {
 
             @Override
             public void visitEnd() {
+                narrowed.forEach((form, method) -> widen(cv, className, form, method));
                 spelled.values().forEach(form -> form.adapters().stream()
                         .filter(adapter -> taken.add(adapter.name() + withoutReceiver(adapter.descriptor())))
                         .forEach(adapter -> write(cv, adapter)));
@@ -158,6 +181,54 @@ public final class ReleaseOverrides implements Transformer {
                 java.util.stream.Stream.concat(missed.keySet().stream(), spelled.keySet().stream())
                         .map(Method::name).toList());
         return writer.toByteArray();
+    }
+
+    /** Whether a method takes and answers what another does, each the same or a kind of it. */
+    private boolean isNarrower(String descriptor, String form) {
+        Type[] own = Type.getArgumentTypes(descriptor);
+        Type[] wider = Type.getArgumentTypes(form);
+
+        if (own.length != wider.length || !isKindOf(Type.getReturnType(descriptor), Type.getReturnType(form))) {
+            return false;
+        }
+
+        for (int i = 0; i < own.length; i++) {
+            if (!isKindOf(own[i], wider[i])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private boolean isKindOf(Type own, Type wider) {
+        return own.equals(wider) || own.getSort() == Type.OBJECT && wider.getSort() == Type.OBJECT
+                && game.isSubtype(own.getInternalName(), wider.getInternalName());
+    }
+
+    /** The form itself, which calls the narrower method with what it is given. */
+    private static void widen(ClassVisitor writer, String className, GameBridges.OldForm form, Method method) {
+        MethodVisitor out = writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_SYNTHETIC | Opcodes.ACC_BRIDGE,
+                form.name(), form.descriptor(), null, null);
+        out.visitCode();
+        out.visitVarInsn(Opcodes.ALOAD, 0);
+        Type[] given = Type.getArgumentTypes(form.descriptor());
+        Type[] taken = Type.getArgumentTypes(method.descriptor());
+        int slot = 1;
+
+        for (int i = 0; i < given.length; i++) {
+            out.visitVarInsn(given[i].getOpcode(Opcodes.ILOAD), slot);
+            slot += given[i].getSize();
+
+            if (!given[i].equals(taken[i])) {
+                out.visitTypeInsn(Opcodes.CHECKCAST, taken[i].getInternalName());
+            }
+        }
+
+        out.visitMethodInsn(Opcodes.INVOKEVIRTUAL, className, method.name(), method.descriptor(), false);
+        out.visitInsn(Type.getReturnType(form.descriptor()).getOpcode(Opcodes.IRETURN));
+        out.visitMaxs(0, 0);
+        out.visitEnd();
     }
 
     private boolean reachesGame(String type) {

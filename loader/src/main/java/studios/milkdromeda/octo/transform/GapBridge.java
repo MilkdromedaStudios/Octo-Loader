@@ -304,6 +304,17 @@ public final class GapBridge {
             return null;
         }
 
+        // One of its own for each: a boss bar without one cannot be sent.
+        if (type == java.util.UUID.class) {
+            return java.util.UUID.randomUUID();
+        }
+
+        Object empty = empty(type);
+
+        if (empty != null) {
+            return empty;
+        }
+
         Object found = SAMPLES.computeIfAbsent(type, ignored -> {
             try {
                 if (type.isEnum()) {
@@ -331,6 +342,23 @@ public final class GapBridge {
         });
 
         return found == NO_SAMPLE ? null : found;
+    }
+
+    /**
+     * A model part with no cubes and no children, for a superclass that took
+     * none and takes its root now: each model its own, as they are posed.
+     */
+    private static Object empty(Class<?> type) {
+        if (!type.getName().equals("net.minecraft.client.model.geom.ModelPart")) {
+            return null;
+        }
+
+        try {
+            return type.getConstructor(java.util.List.class, java.util.Map.class).newInstance(java.util.List.of(),
+                    java.util.Map.of());
+        } catch (ReflectiveOperationException e) {
+            return null;
+        }
     }
 
     private static Object defaultFor(Class<?> type) {
