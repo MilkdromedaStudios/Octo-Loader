@@ -11,6 +11,11 @@ public interface Drawing {
     /** Something for an old renderer to draw into. */
     Recorder record();
 
+    /** A model of a mod's, in what the game takes a model as. */
+    interface Wrapped {
+        Object theirs();
+    }
+
     /** The buffers an old renderer is handed, and what becomes of what it drew. */
     interface Recorder {
         /** The {@code MultiBufferSource}. */

@@ -21,7 +21,56 @@ public final class ModLayers {
     private static final String[] HOOKS = { "net.minecraftforge.client.ForgeHooksClient",
             "net.neoforged.neoforge.client.ClientHooks" };
 
+    /**
+     * Parts that hung beside another until 1.21.2 and hang from it now, which
+     * is where the game's own models look for them.
+     */
+    private static final Map<String, String> HANGING = Map.of("hat", "head", "left_sleeve", "left_arm",
+            "right_sleeve", "right_arm", "left_pants", "left_leg", "right_pants", "right_leg", "jacket", "body");
+
     private ModLayers() {
+    }
+
+    /**
+     * A layer as the game's models read one: a part that hangs from another now
+     * does. An empty one is left where it was, for what the mod reads itself.
+     */
+    private static void asNow(Object definition) {
+        try {
+            Object root = read(read(definition, "mesh"), "root");
+            Map<String, Object> parts = children(root);
+
+            for (Map.Entry<String, String> hanging : HANGING.entrySet()) {
+                Object part = parts.get(hanging.getKey());
+                Object from = parts.get(hanging.getValue());
+
+                if (part == null || from == null || children(from).containsKey(hanging.getKey())) {
+                    continue;
+                }
+
+                Class<?> type = part.getClass();
+                Class<?> pose = read(part, "partPose").getClass();
+                java.lang.reflect.Constructor<?> make = type.getDeclaredConstructor(java.util.List.class, pose);
+                make.setAccessible(true);
+                Object moved = make.newInstance(read(part, "cubes"), pose.getField("ZERO").get(null));
+                children(moved).putAll(children(part));
+                children(from).put(hanging.getKey(), moved);
+                parts.put(hanging.getKey(), make.newInstance(java.util.List.of(), read(part, "partPose")));
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            LOG.debug("a model layer is left as the mod made it: {}", Failures.describe(e));
+        }
+    }
+
+    private static Object read(Object from, String name) throws ReflectiveOperationException {
+        java.lang.reflect.Field field = from.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(from);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> children(Object part) throws ReflectiveOperationException {
+        return (Map<String, Object>) read(part, "children");
     }
 
     /** Called as {@code LayerDefinitions.createRoots} returns: the game's layers, and the mods'. */
@@ -54,6 +103,7 @@ public final class ModLayers {
                                     throw new IllegalStateException("its supplier made nothing");
                                 }
 
+                                asNow(definition);
                                 put.invoke(builder, entry.getKey(), definition);
                             } catch (Throwable e) {
                                 Failures.rethrowIfFatal(e);

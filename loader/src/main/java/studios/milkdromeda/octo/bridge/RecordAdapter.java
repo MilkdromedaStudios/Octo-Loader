@@ -26,6 +26,8 @@ import studios.milkdromeda.octo.util.OctoLog;
 public final class RecordAdapter {
     private static final OctoLog LOG = OctoLog.of(RecordAdapter.class);
     private static final Map<Object, Object> ADAPTED = new WeakHashMap<>();
+    /** What each record was made of, by the very record: two of them may be equal. */
+    private static final Map<Object, Object> SOURCES = new java.util.IdentityHashMap<>();
     private static final Set<String> REPORTED = ConcurrentHashMap.newKeySet();
 
     private RecordAdapter() {
@@ -64,6 +66,13 @@ public final class RecordAdapter {
                 types[i] = components[i].getType();
                 Method accessor = accessor(value.getClass(), components[i].getName());
 
+                if (accessor == null && types[i] == String.class && answersAny(value.getClass(), components)) {
+                    // A name the interface did not ask for yet is what it calls
+                    // itself; one that answers nothing else is another object.
+                    values[i] = String.valueOf(value);
+                    continue;
+                }
+
                 if (accessor == null) {
                     throw refused(value, record, "it has no " + components[i].getName() + "()");
                 }
@@ -78,6 +87,7 @@ public final class RecordAdapter {
             synchronized (ADAPTED) {
                 Object raced = ADAPTED.putIfAbsent(value, made);
                 made = raced != null ? raced : made;
+                SOURCES.put(made, value);
             }
 
             if (REPORTED.add(value.getClass().getName() + ">" + record.getName())) {
@@ -92,6 +102,23 @@ public final class RecordAdapter {
             Failures.rethrowIfFatal(e);
             throw refused(value, record, Failures.describe(Failures.unwrap(e)));
         }
+    }
+
+    /** The object a record stands in for, or {@code null} for one of the game's own. */
+    public static Object source(Object record) {
+        synchronized (ADAPTED) {
+            return SOURCES.get(record);
+        }
+    }
+
+    private static boolean answersAny(Class<?> type, RecordComponent[] components) {
+        for (RecordComponent component : components) {
+            if (accessor(type, component.getName()) != null) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static Method accessor(Class<?> type, String name) {

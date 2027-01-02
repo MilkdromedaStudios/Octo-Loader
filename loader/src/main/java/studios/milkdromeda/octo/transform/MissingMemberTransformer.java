@@ -121,6 +121,11 @@ public final class MissingMemberTransformer implements Transformer {
 
         Boolean hasField(String owner, String name, String descriptor);
 
+        /** The types of the owner's fields of this name, or none when they cannot be seen. */
+        default List<String> fieldTypes(String owner, String name) {
+            return List.of();
+        }
+
         /** @return whether the owner is an interface, or {@code null} when it is not here */
         Boolean isInterface(String owner);
 
@@ -2366,6 +2371,25 @@ public final class MissingMemberTransformer implements Transformer {
                         return;
                     }
 
+                    // Kept as a narrower type of what it was: InteractionResult.SUCCESS
+                    // is an InteractionResult.Success since 1.21.2, and every block
+                    // that answered with it answered nothing.
+                    if ((opcode == Opcodes.GETSTATIC || opcode == Opcodes.GETFIELD)
+                            && Type.getType(descriptor).getSort() == Type.OBJECT) {
+                        for (String narrower : lookup.fieldTypes(owner, name)) {
+                            if (Type.getType(narrower).getSort() == Type.OBJECT
+                                    && !fieldInaccessible(owner, name, narrower)
+                                    && lookup.isAssignable(Type.getType(narrower).getInternalName(),
+                                            Type.getType(descriptor).getInternalName())) {
+                                super.visitFieldInsn(opcode, owner, name, narrower);
+                                changed = true;
+                                record(context, owner, name, className, "it is a "
+                                        + Type.getType(narrower).getClassName() + " now");
+                                return;
+                            }
+                        }
+                    }
+
                     // A constant moved to the class's plural holder: IntProvider.CODEC
                     // is IntProviders.CODEC since 26.x.
                     if (opcode == Opcodes.GETSTATIC && lookup.guards(owner + "s")
@@ -3445,6 +3469,11 @@ public final class MissingMemberTransformer implements Transformer {
         @Override
         public Boolean hasField(String owner, String name, String descriptor) {
             return index.hasField(owner, name, descriptor);
+        }
+
+        @Override
+        public List<String> fieldTypes(String owner, String name) {
+            return index.fieldTypes(owner, name);
         }
 
         @Override

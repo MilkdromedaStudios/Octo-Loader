@@ -39,6 +39,12 @@ public final class NeoGameEvents {
     private NeoGameEvents() {
     }
 
+    /** Before and after a frame is drawn. */
+    public static void frame(Object minecraft, Object deltaTracker, float partial, boolean pre) {
+        GameEvents.post("client.event.RenderFrameEvent$" + (pre ? "Pre" : "Post"), deltaTracker);
+        ForgeGameEvents.renderTick(minecraft, partial, pre);
+    }
+
     // ------------------------------------------------------------------ ticks
 
     private static volatile boolean clientKnown;

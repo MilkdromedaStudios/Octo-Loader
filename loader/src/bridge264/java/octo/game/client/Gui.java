@@ -78,8 +78,7 @@ public final class Gui {
 
     /** Which buttons are held, by the numbers mods know them by: left, right, middle. */
     private static boolean pressed(int button) {
-        int held = org.lwjgl.sdl.SDLMouse.SDL_GetMouseState(null, null);
-        return (held & (button == 0 ? 1 : button == 1 ? 4 : 2)) != 0;
+        return octo.legacy.OldInput.holding(button);
     }
 
     @Instead("net/minecraft/client/MouseHandler.isLeftPressed")

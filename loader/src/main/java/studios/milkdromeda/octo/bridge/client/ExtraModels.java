@@ -53,7 +53,38 @@ public final class ExtraModels {
     private static volatile Object manager;
     private static volatile Object missing;
 
+    /**
+     * The models of block states and items, by id and variant. Put there by
+     * what Octo carries for the releases whose game can be given one.
+     */
+    public interface Variants {
+        /** The model a mod reads, or {@code null} for a variant nothing has. */
+        Object get(String id, String variant);
+
+        /** Puts a mod's model in the place of the game's. */
+        boolean put(String id, String variant, Object model);
+
+        /** How many have been. */
+        int replaced();
+    }
+
+    private static volatile Variants variants;
+
     private ExtraModels() {
+    }
+
+    private static Variants variantsOf(Object modelManager) {
+        try {
+            return (Variants) Class.forName("octo.game.client.OldVariants", true,
+                    modelManager.getClass().getClassLoader()).getConstructor(Object.class).newInstance(modelManager);
+        } catch (ClassNotFoundException e) {
+            return null;
+        } catch (Throwable e) {
+            Failures.rethrowIfFatal(e);
+            LOG.warn("block and item models cannot be replaced by mods here: {}",
+                    Failures.describe(Failures.unwrap(e)));
+            return null;
+        }
     }
 
     // ------------------------------------------------------------- requests
@@ -187,7 +218,27 @@ public final class ExtraModels {
             OctoLog.detail(Failures.unwrap(e));
         }
 
+        variants = variantsOf(modelManager);
+        modifyBakingResult(modelManager, result);
         bakingCompleted(modelManager, result);
+    }
+
+    /** Lets mods put models of their own in the place of others, while nothing has been drawn with them yet. */
+    private static void modifyBakingResult(Object modelManager, Object result) {
+        Variants now = variants;
+
+        if (now == null) {
+            return;
+        }
+
+        ClassLoader loader = modelManager.getClass().getClassLoader();
+        post(loader, "net.neoforged.neoforge.client.event.ModelEvent$ModifyBakingResult", result, materials, null, null,
+                bakery);
+        post(loader, "net.minecraftforge.client.event.ModelEvent$ModifyBakingResult", bakery, result);
+
+        if (now.replaced() > 0) {
+            LOG.info("{} block and item model(s) are mods' own", now.replaced());
+        }
     }
 
     private static void bakeAll(ClassLoader loader, Object missingModels, List<String> ids) throws Exception {
@@ -278,6 +329,11 @@ public final class ExtraModels {
         }
 
         if (event == null) {
+            // Another release's, told other things; what it answers is asked of this class.
+            event = withoutConstructor(type, arguments);
+        }
+
+        if (event == null) {
             return;
         }
 
@@ -359,6 +415,12 @@ public final class ExtraModels {
         }
 
         int hash = id.indexOf('#');
+        Variants now = variants;
+
+        if (hash >= 0 && now != null) {
+            return now.get(id.substring(0, hash), id.substring(hash + 1));
+        }
+
         Object owner = modelManager != null ? modelManager : manager;
 
         if (hash < 0 || owner == null) {
@@ -451,6 +513,14 @@ public final class ExtraModels {
             @Override
             public Object put(Object key, Object value) {
                 String id = idOf(key);
+                Variants now = variants;
+
+                if (id != null && id.indexOf('#') >= 0 && value != null && now != null) {
+                    Object before = find(manager, key);
+                    int hash = id.indexOf('#');
+                    now.put(id.substring(0, hash), id.substring(hash + 1), value);
+                    return before;
+                }
 
                 if (id == null || id.indexOf('#') >= 0 || value == null) {
                     // A block state's model is the game's; replacing it means

@@ -35,6 +35,9 @@ import studios.milkdromeda.octo.util.OctoLog;
  * <li>the class's own method of that name taking one argument more —
  * {@code assemble(input, registries)} — with the registries, or a default,
  * filled in;</li>
+ * <li>its own method of that name taking fewer, where the game hands over
+ * something more now: a particle's provider is given a random source
+ * besides;</li>
  * <li>its own method under the old name: {@code getGroup()} for
  * {@code group()}, and the other way round;</li>
  * <li>a value that leaves the game as it would be without the mod's answer:
@@ -221,18 +224,20 @@ public final class AbstractGaps implements Transformer {
         out.visitCode();
         String how;
         String wider = widerOverload(name, descriptor, own, chain);
-        String renamed = wider == null ? renamed(name, descriptor, own, chain) : null;
+        String narrower = wider == null ? narrowerOverload(name, descriptor, own, chain) : null;
+        String renamed = wider == null && narrower == null ? renamed(name, descriptor, own, chain) : null;
 
-        if (wider != null || renamed != null) {
+        if (wider != null || narrower != null || renamed != null) {
             out.visitVarInsn(Opcodes.ALOAD, 0);
             int slot = 1;
+            int taken = narrower == null ? arguments.length : Type.getArgumentTypes(narrower).length;
 
-            for (Type argument : arguments) {
-                out.visitVarInsn(argument.getOpcode(Opcodes.ILOAD), slot);
-                slot += argument.getSize();
+            for (int i = 0; i < taken; i++) {
+                out.visitVarInsn(arguments[i].getOpcode(Opcodes.ILOAD), slot);
+                slot += arguments[i].getSize();
             }
 
-            String target = descriptor;
+            String target = narrower != null ? narrower : descriptor;
 
             if (wider != null) {
                 target = wider;
@@ -324,6 +329,30 @@ public final class AbstractGaps implements Transformer {
                     && candidateDescriptor.endsWith(")" + returned)
                     && candidateArguments.length == Type.getArgumentTypes(descriptor).length + 1) {
                 return candidateDescriptor;
+            }
+        }
+
+        return null;
+    }
+
+    /** The class's own {@code name} with all but the last of this method's arguments; none at all is no sign. */
+    private static String narrowerOverload(String name, String descriptor, Map<String, Integer> own,
+            List<MemberIndex.Shape> chain) {
+        String returned = descriptor.substring(descriptor.indexOf(')') + 1);
+        Type[] arguments = Type.getArgumentTypes(descriptor);
+        Set<String> available = concrete(own, chain);
+
+        for (int length = arguments.length - 1; length > 0; length--) {
+            StringBuilder candidate = new StringBuilder("(");
+
+            for (int i = 0; i < length; i++) {
+                candidate.append(arguments[i].getDescriptor());
+            }
+
+            candidate.append(')').append(returned);
+
+            if (available.contains(name + candidate)) {
+                return candidate.toString();
             }
         }
 

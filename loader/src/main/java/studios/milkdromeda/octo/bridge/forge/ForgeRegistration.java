@@ -115,6 +115,7 @@ public final class ForgeRegistration {
         }
 
         filled = true;
+        newRegistries(loader);
 
         try {
             Class<?> registerEvent = loader.loadClass(REGISTRIES + "RegisterEvent");
@@ -256,6 +257,55 @@ public final class ForgeRegistration {
             Throwable cause = Failures.unwrap(e);
             LOG.warn("Forge registration could not run, so Forge mods' content is not in the game: {}",
                     Failures.describe(cause));
+            OctoLog.detail(cause);
+        }
+    }
+
+    /**
+     * Makes the registries Forge mods add, as Forge does before any of them is
+     * filled. What is done with each is Forge's own; only the round over them
+     * is not, as it opens the game's list of registries with a method its
+     * patch adds.
+     */
+    private static void newRegistries(ClassLoader loader) {
+        try {
+            Class<?> type = loader.loadClass(REGISTRIES + "NewRegistryEvent");
+            Object event = type.getConstructor().newInstance();
+            ForgeBuses.postToEveryMod(event);
+            Field list = type.getDeclaredField("registries");
+            list.setAccessible(true);
+            Method build = null;
+
+            for (Method method : type.getDeclaredMethods()) {
+                if (method.getName().equals("buildRegistry") && method.getParameterCount() == 2) {
+                    method.setAccessible(true);
+                    build = method;
+                }
+            }
+
+            List<?> asked = List.copyOf((List<?>) list.get(event));
+            java.util.Map<Object, Object> made = new java.util.IdentityHashMap<>();
+
+            for (Object registry : asked) {
+                try {
+                    build.invoke(event, made, registry);
+                } catch (Throwable e) {
+                    Failures.rethrowIfFatal(e);
+                    Throwable cause = Failures.unwrap(e);
+                    LOG.warn("a registry of a Forge mod could not be made: {}", Failures.describe(cause));
+                    OctoLog.detail(cause);
+                }
+            }
+
+            if (!made.isEmpty()) {
+                LOG.info("{} registr(ies) of Forge mods made", made.size());
+            }
+        } catch (ClassNotFoundException e) {
+            LOG.debug("this Forge API has no event for new registries");
+        } catch (Throwable e) {
+            Failures.rethrowIfFatal(e);
+            Throwable cause = Failures.unwrap(e);
+            LOG.warn("Forge mods could not be asked for registries of their own: {}", Failures.describe(cause));
             OctoLog.detail(cause);
         }
     }

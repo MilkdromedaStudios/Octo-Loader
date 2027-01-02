@@ -45,6 +45,8 @@ final class OlderApis {
     static final OlderApis NONE = new OlderApis(List.of());
 
     private static final String FORGE = "net/minecraftforge/";
+    private static final String NEO = "net/neoforged/neoforge/";
+    private static final String NEO_CLIENT = NEO + "client/event/";
 
     /**
      * Parts of Forge's API that were remade, by something only the older kind
@@ -59,7 +61,26 @@ final class OlderApis {
             // and everything that saves itself, tanks and item handlers
             // included, overrides the methods of that time.
             FORGE + "common/util/INBTSerializable#serializeNBT()", List.of(FORGE + "common/util/INBTSerializable.",
-                    FORGE + "items/", FORGE + "energy/", FORGE + "fluids/"));
+                    FORGE + "items/", FORGE + "energy/", FORGE + "fluids/"),
+            // What a block holds was asked for by another capability, of an
+            // IItemHandler and not a ResourceHandler, and that is what these
+            // mods offer and ask for, the game's own chests included.
+            NEO + "capabilities/Capabilities$ItemHandler", List.of(NEO + "capabilities/"),
+            // What a screen, the world and a player were drawn with was handed
+            // to a listener itself, and is a state read from it beforehand now;
+            // keys and buttons were GLFW's numbers.
+            NEO_CLIENT + "RenderLevelStageEvent$Stage", java.util.stream.Stream.of("RenderLevelStageEvent",
+                    "InputEvent", "RenderHandEvent", "RenderArmEvent", "RenderPlayerEvent", "RenderLivingEvent",
+                    "RenderNameTagEvent", "RenderTooltipEvent", "RenderGuiEvent", "RenderGuiLayerEvent",
+                    "RenderBlockScreenEffectEvent", "RenderItemInFrameEvent", "ViewportEvent",
+                    "CustomizeGuiOverlayEvent", "MovementInputUpdateEvent", "RegisterParticleProvidersEvent",
+                    "RegisterItemDecorationsEvent", "RegisterColorHandlersEvent", "RegisterKeyMappingsEvent",
+                    "RegisterClientTooltipComponentFactoriesEvent", "RegisterClientReloadListenersEvent",
+                    "EntityRenderersEvent", "TextureAtlasStitchedEvent", "sound/").map(NEO_CLIENT::concat).toList(),
+            // An item that draws itself, and the pictures of a fluid, were
+            // asked of these, and are said in an item's or a fluid's own file.
+            NEO + "client/extensions/IBakedModelExtension", List.of(NEO + "client/extensions/common/"),
+            FORGE + "client/extensions/IForgeBakedModel", List.of(FORGE + "client/extensions/common/"));
 
     /** One older API, translated. */
     private record Api(Path jar, LoadedMod owner, String release, List<String> first) {
@@ -158,8 +179,8 @@ final class OlderApis {
                 loader.addPart(api.jar(), api.owner(), "remade API", name -> name.endsWith(".class")
                         && api.first().stream().anyMatch(name::startsWith) && !isOcto(loader, name, true));
                 LOG.info("mods for Minecraft {} get the {} they were built against", api.release(),
-                        api.first().stream().map(part -> part.substring(FORGE.length(), part.length() - 1)
-                                .replace('/', '.')).sorted().toList());
+                        api.first().stream().map(part -> part.replaceFirst("^net/(minecraftforge|neoforged/neoforge)/",
+                                "").replaceFirst("[/.]$", "").replace('/', '.')).sorted().toList());
             }
         }
     }

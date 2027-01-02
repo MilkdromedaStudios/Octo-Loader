@@ -470,8 +470,8 @@ public final class OctoClassLoader extends URLClassLoader implements Probes.Stan
             if (provided != null) {
                 String internal = name.replace('.', '/');
 
-                // One the game had is one a mod may have mixed into.
-                if (internal.startsWith("net/minecraft/") || internal.startsWith("com/mojang/")) {
+                // One the game or a loader had is one a mod may have mixed into.
+                if (!internal.startsWith("octo/") && !internal.startsWith("studios/")) {
                     provided = weave(provided, internal, TransformContext.of(null, this::classExists));
                 }
 

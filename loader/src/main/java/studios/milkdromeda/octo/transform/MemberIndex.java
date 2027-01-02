@@ -185,6 +185,30 @@ public final class MemberIndex {
         return null;
     }
 
+    /** The types of the fields a class of this kind has under a name, its own first. */
+    public List<String> fieldTypes(String owner, String name) {
+        List<String> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+
+        for (String type = owner; type != null && seen.add(type); ) {
+            Shape shape = shape(type);
+
+            if (shape == null) {
+                break;
+            }
+
+            for (String field : shape.fields()) {
+                if (field.startsWith(name + ":")) {
+                    out.add(field.substring(name.length() + 1));
+                }
+            }
+
+            type = shape.superName();
+        }
+
+        return out;
+    }
+
     /**
      * The descriptors {@code owner} answers {@code name} with: its own and
      * everything it inherits, except for constructors, which are never

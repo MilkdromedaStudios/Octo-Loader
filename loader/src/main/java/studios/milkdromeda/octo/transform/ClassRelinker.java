@@ -84,6 +84,8 @@ public final class ClassRelinker implements Transformer {
             Map.entry("net/minecraft/util/random/SimpleWeightedRandomList$Builder",
                     "net/minecraft/util/random/WeightedList$Builder"),
             Map.entry("net/minecraft/util/random/WeightedEntry$Wrapper", "net/minecraft/util/random/Weighted"),
+            // The same seven kinds of click, by another name.
+            Map.entry("net/minecraft/world/inventory/ClickType", "net/minecraft/world/inventory/ContainerInput"),
             // A render type was of this class when it was put together of
             // pieces, and nothing but the class above it is left.
             Map.entry("net/minecraft/client/renderer/RenderType$CompositeRenderType",

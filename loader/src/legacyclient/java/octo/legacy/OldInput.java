@@ -1,13 +1,21 @@
 package octo.legacy;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.InputWithModifiers;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import org.lwjgl.sdl.SDLMouse;
 
 import java.lang.reflect.Constructor;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * What a screen is told of the mouse and the keys, in the numbers mods from
@@ -97,7 +105,7 @@ public final class OldInput {
                 | ((then & 8) != 0 ? 1024 : 0);
     }
 
-    private static int modifiersThen(int now) {
+    public static int modifiersThen(int now) {
         return ((now & SHIFT) != 0 ? 1 : 0) | ((now & CONTROL) != 0 ? 2 : 0) | ((now & ALT) != 0 ? 4 : 0)
                 | ((now & SUPER) != 0 ? 8 : 0);
     }
@@ -232,5 +240,126 @@ public final class OldInput {
 
     public static InputWithModifiers pressed() {
         return last;
+    }
+
+    // ---- what mods ask of the keys and the mouse themselves
+
+    private static final int CURSOR = 0x33001;
+    private static final int CURSOR_HIDDEN = 0x34002;
+    private static final int CURSOR_DISABLED = 0x34003;
+
+    /** The buttons held, a bit for each as mods number them. */
+    private static volatile int held;
+
+    /** Remembers a button the game was told of. */
+    public static void button(int now, boolean pressed) {
+        int bit = 1 << Math.clamp(buttonThen(now), 0, 30);
+        held = pressed ? held | bit : held & ~bit;
+    }
+
+    public static boolean holding(int button) {
+        return (held & 1 << Math.clamp(button, 0, 30)) != 0;
+    }
+
+    public static boolean isDown(long window, int key) {
+        int now = keyNow(key);
+        return now != 0 && isDown(now);
+    }
+
+    public static int keyState(long window, int key) {
+        return isDown(window, key) ? 1 : 0;
+    }
+
+    public static int mouseButton(long window, int button) {
+        return holding(button) ? 1 : 0;
+    }
+
+    public static void moveCursor(long window, double x, double y) {
+        SDLMouse.SDL_WarpMouseInWindow(Minecraft.getInstance().getWindow().handle(), (float) x, (float) y);
+    }
+
+    public static void inputMode(long window, int mode, int value) {
+        if (mode != CURSOR) {
+            return;
+        }
+
+        SDLMouse.SDL_SetWindowRelativeMouseMode(Minecraft.getInstance().getWindow().handle(), value == CURSOR_DISABLED);
+
+        if (value == CURSOR_HIDDEN) {
+            SDLMouse.SDL_HideCursor();
+        } else {
+            SDLMouse.SDL_ShowCursor();
+        }
+    }
+
+    public static InputConstants.Key key(int key, int scan) {
+        return key(InputConstants.Type.KEYBOARD, key);
+    }
+
+    public static InputConstants.Key key(InputConstants.Type type, int number) {
+        int now = number(type, number);
+        return type == InputConstants.Type.KEYBOARD && now == 0 ? InputConstants.UNKNOWN : type.getOrCreate(now);
+    }
+
+    /** A mod's number for a key or a button, as the game numbers it. */
+    public static int number(InputConstants.Type type, int then) {
+        return type == InputConstants.Type.MOUSE ? buttonNow(then) : keyNow(then);
+    }
+
+    public static int value(InputConstants.Key key) {
+        return key.getType() == InputConstants.Type.MOUSE ? buttonThen(key.getValue()) : keyThen(key.getValue());
+    }
+
+    public static boolean matches(KeyMapping mapping, int key, int scan) {
+        return mapping.matches(key(key, scan));
+    }
+
+    public static boolean matchesMouse(KeyMapping mapping, int button) {
+        return mapping.matches(key(InputConstants.Type.MOUSE, button));
+    }
+
+    public static boolean isCopy(int key) {
+        return shortcut(key, 67);
+    }
+
+    public static boolean isPaste(int key) {
+        return shortcut(key, 86);
+    }
+
+    public static boolean isCut(int key) {
+        return shortcut(key, 88);
+    }
+
+    public static boolean isSelectAll(int key) {
+        return shortcut(key, 65);
+    }
+
+    private static boolean shortcut(int key, int wanted) {
+        return key == wanted && control() && !shift() && !alt();
+    }
+
+    // ---- what key bindings are listed under
+
+    private static final Map<String, KeyMapping.Category> CATEGORIES = new ConcurrentHashMap<>(Map.of(
+            "key.categories.movement", KeyMapping.Category.MOVEMENT, "key.categories.misc", KeyMapping.Category.MISC,
+            "key.categories.multiplayer", KeyMapping.Category.MULTIPLAYER, "key.categories.gameplay",
+            KeyMapping.Category.GAMEPLAY, "key.categories.inventory", KeyMapping.Category.INVENTORY,
+            "key.categories.creative", KeyMapping.Category.CREATIVE));
+    private static final Map<KeyMapping.Category, String> WORDS = new ConcurrentHashMap<>();
+
+    /** The category that goes by a word: the game's own, or one made for it. */
+    public static KeyMapping.Category category(String word) {
+        return CATEGORIES.computeIfAbsent(word, name -> {
+            KeyMapping.Category made = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("octo",
+                    name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_.-]", "_")));
+            WORDS.put(made, name);
+            return made;
+        });
+    }
+
+    /** What a mod called it, where the game would show the name made for it; {@code null} for the game's own. */
+    public static Component label(KeyMapping.Category category) {
+        String word = WORDS.get(category);
+        return word == null ? null : Component.translatable(word);
     }
 }

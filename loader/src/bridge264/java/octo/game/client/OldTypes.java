@@ -13,6 +13,7 @@ import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.ShaderType;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.particle.SingleQuadParticle;
 import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.pipeline.RenderPipelines;
 import net.minecraft.client.renderer.pipeline.variant.EntityRenderPipelineVariant;
@@ -183,6 +184,10 @@ public final class OldTypes {
             return "lines";
         }
 
+        if (format == DefaultVertexFormat.PARTICLE || shader.equals("particle")) {
+            return "particle";
+        }
+
         if (has(format, "UV1") || shader.startsWith("rendertype_entity") || shader.startsWith("rendertype_item_entity")
                 || shader.startsWith("rendertype_armor_c") || shader.startsWith("rendertype_eyes")
                 || shader.startsWith("rendertype_energy")) {
@@ -242,6 +247,10 @@ public final class OldTypes {
 
     /** One of the game's own that takes the same vertices and draws them much the same way. */
     private static RenderPipeline nearest(Look look) {
+        if (look.kind().equals("particle")) {
+            return SingleQuadParticle.Layer.TRANSLUCENT.pipelineProvider().apply(null);
+        }
+
         return pipeline(switch (look.kind()) {
             case "end_portal" -> RenderTypes.endPortal();
             case "end_gateway" -> RenderTypes.endGateway();
