@@ -339,36 +339,6 @@ public final class WorldRescue {
         return loaded;
     }
 
-    /** What the game or a mod keeps beside a world, before it is started anew for not being readable. */
-    @Asks(value = "net/minecraft/world/level/storage/SavedDataStorage.readSavedData("
-            + "Lnet/minecraft/world/level/saveddata/SavedDataType;)"
-            + "Lnet/minecraft/world/level/saveddata/SavedData;", after = true)
-    public static SavedData data(SavedDataStorage storage, SavedDataType<?> type, SavedData read) {
-        WorldNames names = WorldNames.current();
-
-        if (read != null || names == null) {
-            return read;
-        }
-
-        try {
-            Path file = Hidden.call(SavedDataStorage.class, "getDataFile", storage, type.id());
-
-            if (Files.isRegularFile(file)) {
-                Path kept = names.folder().resolve("lost").resolve("data")
-                        .resolve(type.id().toString().replace(':', '_').replace('/', '_') + "-"
-                                + System.currentTimeMillis() + ".dat");
-                Files.createDirectories(kept.getParent());
-                Files.copy(file, kept);
-                names.tell("what " + type.id() + " keeps in this world cannot be read and is started anew; the old is"
-                        + " in " + names.folder().relativize(kept));
-            }
-        } catch (IOException | RuntimeException e) {
-            LOG.debug("{}: {}", type.id(), e.toString());
-        }
-
-        return read;
-    }
-
     private static void tell(String what) {
         WorldNames names = WorldNames.current();
 

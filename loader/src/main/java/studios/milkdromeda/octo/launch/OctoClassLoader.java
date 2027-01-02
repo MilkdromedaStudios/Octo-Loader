@@ -1104,8 +1104,12 @@ public final class OctoClassLoader extends URLClassLoader implements Probes.Stan
         }
     }
 
+    /** What the classes of the world net are written with. */
+    private static final Set<String> RESCUE_NEEDS = Set.of("octo/game/Hidden", "octo/game/data/Access",
+            "octo/game/data/Running");
+
     private static boolean isWorldRescue(String internalName) {
-        return internalName.startsWith("octo/game/world/") || internalName.equals("octo/game/Hidden");
+        return internalName.startsWith("octo/game/world/") || RESCUE_NEEDS.contains(internalName);
     }
 
     /** The class file of a provided class, or {@code null} when Octo provides no class of this name. */

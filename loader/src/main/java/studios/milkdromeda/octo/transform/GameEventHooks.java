@@ -42,6 +42,8 @@ public final class GameEventHooks implements Transformer {
     private static final String SERVER_LEVEL = "net/minecraft/server/level/ServerLevel";
     private static final String CLIENT_LEVEL = "net/minecraft/client/multiplayer/ClientLevel";
     private static final String CHUNK = "net/minecraft/world/level/chunk/LevelChunk";
+    /** Each level it makes is told of once the server has it, not before: see {@code levelsAdded}. */
+    private static final String LEVELS = "createLevels";
     private static final String TICK_DESC = "(Ljava/util/function/BooleanSupplier;)V";
 
     static final List<Point> POINTS = List.of(
@@ -59,6 +61,7 @@ public final class GameEventHooks implements Transformer {
                     new int[] { 0 }, false),
             new Point(SERVER, "runServer", "()V", false, "serverAboutToStart", new int[] { 0 }, null),
             new Point(SERVER, "loadLevel", "()V", true, "serverStarting", new int[] { 0 }, null),
+            new Point(SERVER, LEVELS, "()V", true, "levelsAdded", new int[] { 0 }, null),
             new Point(SERVER, "stopServer", "()V", false, "serverStopping", new int[] { 0 }, null),
             new Point(SERVER, "stopServer", "()V", true, "serverStopped", new int[] { 0 }, null),
             new Point("net/minecraft/commands/Commands", "<init>",
@@ -69,7 +72,6 @@ public final class GameEventHooks implements Transformer {
                     "(Lcom/mojang/brigadier/CommandDispatcher;Lnet/minecraft/commands/Commands$CommandSelection;"
                             + "Lnet/minecraft/commands/CommandBuildContext;)V",
                     true, "registerCommands", new int[] { 0, 1, 2 }, null),
-            new Point(SERVER_LEVEL, "<init>", null, true, "levelLoad", new int[] { 0 }, null),
             new Point(SERVER_LEVEL, "close", "()V", false, "levelUnload", new int[] { 0 }, null),
             new Point(CLIENT_LEVEL, "<init>", null, true, "levelLoad", new int[] { 0 }, null),
             new Point("net/minecraft/server/players/PlayerList", "placeNewPlayer", null, true, "playerLoggedIn",
@@ -152,6 +154,16 @@ public final class GameEventHooks implements Transformer {
                         }
 
                         super.visitInsn(opcode);
+                    }
+
+                    @Override
+                    public void visitMethodInsn(int opcode, String owner, String called, String calledDescriptor,
+                            boolean isInterface) {
+                        super.visitMethodInsn(opcode, owner, called, calledDescriptor, isInterface);
+
+                        if (name.equals(LEVELS) && owner.equals("java/util/Map") && called.equals("put")) {
+                            here.forEach(this::call);
+                        }
                     }
 
                     private void call(Point point) {
