@@ -29,7 +29,9 @@ public @interface Instead {
 
     /**
      * The member's own descriptor, when the method's does not spell it: a
-     * parameter typed more loosely here than the game typed it.
+     * parameter typed more loosely here than the game typed it. {@code (*}
+     * starts one whose first parameter is the class the member is in, for a
+     * method that answers for several.
      */
     String descriptor() default "";
 

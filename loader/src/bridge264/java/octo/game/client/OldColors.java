@@ -13,6 +13,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ItemLike;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import octo.game.Hidden;
 import studios.milkdromeda.octo.transform.bridge.Instead;
 import studios.milkdromeda.octo.util.Failures;
 import studios.milkdromeda.octo.util.OctoLog;
@@ -82,6 +83,26 @@ public final class OldColors {
         BlockTintSource source = colors.getTintSource(state, tint);
         return source == null ? -1 : level != null && pos != null ? source.colorInWorld(state, level, pos)
                 : source.color(state);
+    }
+
+    /** The function a mod gave all of a block's tints with, or one that asks each of the game's own. */
+    private record Blended(List<BlockTintSource> tints) implements BlockColor {
+        @Override
+        public int getColor(BlockState state, BlockAndTintGetter level, BlockPos pos, int tint) {
+            BlockTintSource source = tint < 0 || tint >= tints.size() ? null : tints.get(tint);
+            return source == null ? -1 : level != null && pos != null ? source.colorInWorld(state, level, pos)
+                    : source.color(state);
+        }
+    }
+
+    /** What tints each block, by the block, as mods looked up the game's to tint theirs alike. */
+    @Instead(value = "net/minecraft/client/color/block/BlockColors.blockColors", kind = Instead.Kind.READ)
+    public static Map<Block, BlockColor> blockColors(BlockColors colors) {
+        Map<Block, List<BlockTintSource>> sources = Hidden.read(BlockColors.class, "sources", colors);
+        Map<Block, BlockColor> all = new java.util.IdentityHashMap<>();
+        sources.forEach((block, tints) -> all.put(block,
+                !tints.isEmpty() && tints.get(0) instanceof Tint made ? made.color : new Blended(tints)));
+        return all;
     }
 
     @Instead("net/minecraft/client/Minecraft.getItemColors")

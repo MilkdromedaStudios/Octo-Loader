@@ -23,7 +23,6 @@ import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.ExplosionDamageCalculator;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ServerExplosion;
-import net.minecraft.world.level.gamerules.GameRule;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -59,16 +58,6 @@ public final class Worlds {
         net.minecraft.server.MinecraftServer server = octo.game.data.Running.server();
         return server != null ? server.getGameRules()
                 : new GameRules(net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS);
-    }
-
-    @Instead("net/minecraft/world/level/gamerules/GameRules.getBoolean")
-    public static boolean isOn(GameRules rules, GameRule<?> rule) {
-        return rule != null && rules.get(rule) instanceof Boolean on && on;
-    }
-
-    @Instead("net/minecraft/world/level/gamerules/GameRules.getInt")
-    public static int number(GameRules rules, GameRule<?> rule) {
-        return rule != null && rules.get(rule) instanceof Integer number ? number : 0;
     }
 
     @Instead(LEVEL + "getCurrentDifficultyAt")

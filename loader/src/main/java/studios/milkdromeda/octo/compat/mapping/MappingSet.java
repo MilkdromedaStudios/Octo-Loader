@@ -151,6 +151,14 @@ public final class MappingSet {
         return name;
     }
 
+    /** This set with the classes it turns into one of {@code instead}'s keys turned into what that says. */
+    public MappingSet landing(Map<String, String> instead) {
+        Map<String, String> changed = new HashMap<>(classes);
+        changed.replaceAll((from, to) -> instead.getOrDefault(to, to));
+        return changed.equals(classes) ? this
+                : new MappingSet(name, changed, methods, fields, globalMethods, globalFields);
+    }
+
     public boolean isEmpty() {
         return classes.isEmpty() && methods.isEmpty() && fields.isEmpty() && globalMethods.isEmpty()
                 && globalFields.isEmpty();

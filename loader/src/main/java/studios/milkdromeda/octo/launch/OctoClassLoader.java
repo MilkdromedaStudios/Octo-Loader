@@ -31,6 +31,7 @@ import studios.milkdromeda.octo.transform.PhantomClasses;
 import studios.milkdromeda.octo.transform.Probes;
 import studios.milkdromeda.octo.transform.TransformContext;
 import studios.milkdromeda.octo.transform.TransformPipeline;
+import studios.milkdromeda.octo.transform.OpenedLists;
 import studios.milkdromeda.octo.transform.Transformer;
 import studios.milkdromeda.octo.transform.bridge.BridgeRelease;
 import studios.milkdromeda.octo.transform.Weaver;
@@ -958,7 +959,7 @@ public final class OctoClassLoader extends URLClassLoader implements Probes.Stan
 
         try {
             byte[] result = current.transform(internalName, bytes, context);
-            return result == null ? bytes : result;
+            return OpenedLists.weave(internalName, result == null ? bytes : result);
         } catch (NoClassDefFoundError e) {
             // Mixin refuses to hand back a class that lives in a mod's declared
             // mixin package, because loading one directly means the mod has a

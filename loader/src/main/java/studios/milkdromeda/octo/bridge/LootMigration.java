@@ -102,6 +102,10 @@ final class LootMigration {
                 JsonArray items = new JsonArray();
                 array.forEach(item -> items.add(item instanceof JsonObject object ? item(object) : item));
                 out.add(key, items);
+            } else if (key.equals("killing_blow") && value instanceof JsonObject object) {
+                out.add(key, damage(object));
+            } else if (key.equals("damage") && value instanceof JsonObject object) {
+                out.add(key, blow(object));
             } else {
                 out.add(key, tree(value));
             }
@@ -481,6 +485,34 @@ final class LootMigration {
             if (out.get(who) instanceof JsonObject entity) {
                 out.add(who, entity(entity));
             }
+        }
+
+        if (out.get("tags") instanceof JsonArray tags) {
+            for (JsonElement tag : tags) {
+                // A tag's name, where a set of kinds goes now.
+                if (tag instanceof JsonObject asked && asked.has("expected")) {
+                    String id = string(asked.get("id"));
+
+                    if (id != null && !id.startsWith("#")) {
+                        asked.addProperty("id", "#" + id);
+                    }
+                }
+            }
+        }
+
+        return out;
+    }
+
+    /** How much was dealt and taken, and by what. */
+    private static JsonObject blow(JsonObject old) {
+        JsonObject out = old.deepCopy();
+
+        if (out.get("type") instanceof JsonObject source) {
+            out.add("type", damage(source));
+        }
+
+        if (out.get("source_entity") instanceof JsonObject entity) {
+            out.add("source_entity", entity(entity));
         }
 
         return out;

@@ -4,6 +4,8 @@ import com.mojang.blaze3d.pipeline.RenderPipeline;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Renderable;
@@ -54,6 +56,40 @@ public final class Gui {
         }
 
         return PIPELINES.computeIfAbsent(pipeline, made -> GuiPipeline.of(() -> made));
+    }
+
+    /** What is drawn into, as an event or a method that only hands it out now used to. */
+    @Converts
+    public static GuiGraphics graphics(GuiGraphicsExtractor out) {
+        return out == null ? null : GuiGraphics.octo$of(out);
+    }
+
+    private static final String EVENTS = "net/neoforged/neoforge/client/event/";
+    private static final String FORGE_EVENTS = "net/minecraftforge/client/event/";
+    private static final String DRAWN = "(*)Lnet/minecraft/client/gui/GuiGraphics;";
+
+    /** The same from the events, which are the loader's and so known here by name alone. */
+    @Instead(value = { EVENTS + "ScreenEvent$Render.getGuiGraphics", EVENTS + "ContainerScreenEvent$Render.getGuiGraphics",
+            EVENTS + "RenderGuiEvent.getGuiGraphics", EVENTS + "RenderGuiLayerEvent.getGuiGraphics",
+            EVENTS + "CustomizeGuiOverlayEvent.getGuiGraphics", FORGE_EVENTS + "ScreenEvent$Render.getGuiGraphics",
+            FORGE_EVENTS + "ContainerScreenEvent$Render.getGuiGraphics",
+            FORGE_EVENTS + "CustomizeGuiOverlayEvent.getGuiGraphics" }, descriptor = DRAWN)
+    public static GuiGraphics graphics(Object event) {
+        return graphics(extractor(event, "getGuiGraphics"));
+    }
+
+    @Instead(value = { EVENTS + "RenderTooltipEvent.getGraphics", FORGE_EVENTS + "RenderTooltipEvent.getGraphics" },
+            descriptor = DRAWN)
+    public static GuiGraphics tooltipGraphics(Object event) {
+        return graphics(extractor(event, "getGraphics"));
+    }
+
+    private static GuiGraphicsExtractor extractor(Object event, String name) {
+        try {
+            return (GuiGraphicsExtractor) event.getClass().getMethod(name).invoke(event);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Converts

@@ -1338,7 +1338,8 @@ public final class OctoLauncher {
 
         // Installed whether or not the table has anything in it: most of what
         // re-aims a mixin is read off the target class, not out of a table.
-        mixinTargets = new MixinTargets(equivalents, classLoader::rawClassBytes);
+        mixinTargets = new MixinTargets(equivalents, classLoader::rawClassBytes)
+                .knowing(name -> relinker == null ? null : relinker.replacementFor(name));
         classLoader.addGlobalTransformer(mixinTargets);
     }
 

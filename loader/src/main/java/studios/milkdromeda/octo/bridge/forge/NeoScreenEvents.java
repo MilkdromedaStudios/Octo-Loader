@@ -158,7 +158,7 @@ public final class NeoScreenEvents {
             return true;
         }
 
-        boolean handled = (boolean) invoke(game.method("mouseClicked"), screen, event, doubleClick);
+        boolean handled = (boolean) invoke(game.method("mouseClicked", 2), screen, event, doubleClick);
         return game.hooks("onScreenMouseClickedPost")
                 ? (boolean) game.hook("onScreenMouseClickedPost", screen, event, doubleClick, handled) : handled;
     }
@@ -170,7 +170,7 @@ public final class NeoScreenEvents {
             return true;
         }
 
-        boolean handled = (boolean) invoke(game.method("mouseReleased"), screen, event);
+        boolean handled = (boolean) invoke(game.method("mouseReleased", 1), screen, event);
         return game.hooks("onScreenMouseReleasedPost")
                 ? (boolean) game.hook("onScreenMouseReleasedPost", screen, event, handled) : handled;
     }
@@ -183,7 +183,7 @@ public final class NeoScreenEvents {
             return true;
         }
 
-        boolean handled = (boolean) invoke(game.method("mouseDragged"), screen, event, dragX, dragY);
+        boolean handled = (boolean) invoke(game.method("mouseDragged", 3), screen, event, dragX, dragY);
 
         if (game.hooks("onScreenMouseDragPost")) {
             game.hook("onScreenMouseDragPost", screen, event, dragX, dragY);
@@ -201,7 +201,7 @@ public final class NeoScreenEvents {
             return true;
         }
 
-        boolean handled = (boolean) invoke(game.method("mouseScrolled"), screen, x, y, scrollX, scrollY);
+        boolean handled = (boolean) invoke(game.method("mouseScrolled", 4), screen, x, y, scrollX, scrollY);
 
         if (mouse != null && game.hooks("onScreenMouseScrollPost")) {
             game.hook("onScreenMouseScrollPost", mouse, screen, scrollX, scrollY);
@@ -217,7 +217,7 @@ public final class NeoScreenEvents {
             return true;
         }
 
-        boolean handled = (boolean) invoke(game.method("keyPressed"), screen, event);
+        boolean handled = (boolean) invoke(game.method("keyPressed", 1), screen, event);
         return handled || (game.hooks("onScreenKeyPressedPost")
                 && (boolean) game.hook("onScreenKeyPressedPost", screen, event));
     }
@@ -229,7 +229,7 @@ public final class NeoScreenEvents {
             return true;
         }
 
-        boolean handled = (boolean) invoke(game.method("keyReleased"), screen, event);
+        boolean handled = (boolean) invoke(game.method("keyReleased", 1), screen, event);
         return handled || (game.hooks("onScreenKeyReleasedPost")
                 && (boolean) game.hook("onScreenKeyReleasedPost", screen, event));
     }
@@ -241,7 +241,7 @@ public final class NeoScreenEvents {
             return true;
         }
 
-        boolean handled = (boolean) invoke(game.method("charTyped"), screen, event);
+        boolean handled = (boolean) invoke(game.method("charTyped", 1), screen, event);
 
         if (!handled && game.hooks("onScreenCharTypedPost")) {
             game.hook("onScreenCharTypedPost", screen, event);
@@ -399,11 +399,15 @@ public final class NeoScreenEvents {
             return field;
         }
 
-        /** The screen's own input method of that name. */
-        Method method(String name) {
+        /**
+         * The screen's own input method of that name, told from the one mods
+         * of another release still have, which took the numbers apart.
+         */
+        Method method(String name, int takes) {
             return methods.computeIfAbsent(name, key -> {
                 for (Method method : screenType.getMethods()) {
-                    if (method.getName().equals(key) && method.getReturnType() == boolean.class) {
+                    if (method.getName().equals(key) && method.getParameterCount() == takes
+                            && method.getReturnType() == boolean.class) {
                         return method;
                     }
                 }

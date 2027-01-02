@@ -435,7 +435,10 @@ public final class GameBridges {
         };
     }
 
-    private void record(Bridge bridge, String member, Instead.Kind kind, String declared) {
+    private void record(Bridge bridge, String member, Instead.Kind kind, String told) {
+        String declared = told.startsWith("(*")
+                ? "(L" + member.substring(0, member.lastIndexOf('.')) + ";" + told.substring(2) : told;
+
         switch (kind) {
             case CALL -> {
                 // A constructor answers the object; the call it stands for answers nothing.

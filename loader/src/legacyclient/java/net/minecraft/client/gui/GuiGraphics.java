@@ -275,6 +275,36 @@ public class GuiGraphics {
 
     // ---------------------------------------------------------------- scissor
 
+    /** What is cut off, as libraries that draw beside this one kept and shared it. */
+    public static class ScissorStack {
+        private final java.util.Deque<net.minecraft.client.gui.navigation.ScreenRectangle> stack =
+                new java.util.ArrayDeque<>();
+
+        public net.minecraft.client.gui.navigation.ScreenRectangle push(
+                net.minecraft.client.gui.navigation.ScreenRectangle area) {
+            net.minecraft.client.gui.navigation.ScreenRectangle last = stack.peekLast();
+            net.minecraft.client.gui.navigation.ScreenRectangle within = last == null ? area
+                    : area.intersection(last);
+            stack.addLast(within == null ? net.minecraft.client.gui.navigation.ScreenRectangle.empty() : within);
+            return stack.peekLast();
+        }
+
+        public net.minecraft.client.gui.navigation.ScreenRectangle pop() {
+            if (stack.isEmpty()) {
+                throw new IllegalStateException("Scissor stack underflow");
+            }
+
+            stack.removeLast();
+            return stack.peekLast();
+        }
+
+        public boolean containsPoint(int x, int y) {
+            return stack.isEmpty() || stack.peekLast().containsPoint(x, y);
+        }
+    }
+
+    private ScissorStack scissorStack = new ScissorStack();
+
     public void enableScissor(int x1, int y1, int x2, int y2) {
         if (begin()) {
             out.enableScissor(x1, y1, x2, y2);

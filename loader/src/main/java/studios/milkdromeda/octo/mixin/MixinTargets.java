@@ -112,6 +112,20 @@ public final class MixinTargets implements Transformer {
         this.classBytes = classBytes;
     }
 
+    /** What a class is called in this version when it is not what a mixin calls it, or {@code null}. */
+    private Function<String, String> moved = name -> null;
+
+    /**
+     * The name a target is looked up under, as the classes naming it are
+     * given: by the old one, the class a mixin aims at would be added back
+     * from the release it was last in, and its accessors would work on that
+     * rather than on the game's.
+     */
+    public MixinTargets knowing(Function<String, String> moved) {
+        this.moved = moved;
+        return this;
+    }
+
     /** What answers for the members newer releases of the game lost, for the accessors that name one. */
     private studios.milkdromeda.octo.transform.bridge.GameBridges bridges;
 
@@ -350,7 +364,9 @@ public final class MixinTargets implements Transformer {
      * classes up, and treating that as absent would have this class "fix" a
      * mixin that was never broken.
      */
-    private Target shapeOf(String internalName) {
+    private Target shapeOf(String named) {
+        String now = moved.apply(named);
+        String internalName = now == null ? named : now;
         resolving.set(Boolean.TRUE);
 
         try {
@@ -1120,6 +1136,7 @@ public final class MixinTargets implements Transformer {
 
         for (Target target : targets) {
             if (target.hasField(wanted, field.desc)) {
+                studios.milkdromeda.octo.transform.OpenedLists.shadowed(target.name(), wanted, field.desc);
                 return false;
             }
         }

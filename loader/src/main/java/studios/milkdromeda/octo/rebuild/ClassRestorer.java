@@ -57,7 +57,7 @@ public final class ClassRestorer {
     private static final OctoLog LOG = OctoLog.of(ClassRestorer.class);
 
     /** Bumped whenever restored classes are written differently, so old copies are not reused. */
-    private static final String FORMAT = "4";
+    private static final String FORMAT = "5";
 
     private static final List<String> GAME_PACKAGES = List.of("net/minecraft/", "com/mojang/");
     private static final List<String> CLIENT_PACKAGES = List.of(
@@ -375,6 +375,8 @@ public final class ClassRestorer {
         private final MappingSet since;
         private final Map<String, String> obfuscatedByName = new HashMap<>();
         private final Map<String, List<String>> parents = new ConcurrentHashMap<>();
+        /** The methods of each class that others can override, as name and descriptor. */
+        private final Map<String, Set<String>> overridable = new ConcurrentHashMap<>();
 
         Source(ZipFile jar, MappingSet names) {
             this(jar, names, MappingSet.EMPTY);
@@ -426,7 +428,13 @@ public final class ClassRestorer {
             }
 
             ClassWriter writer = new ClassWriter(0);
-            new ClassReader(original).accept(new ClassRemapper(new Opened(writer), asked(obf, internalName)), 0);
+            new ClassReader(original).accept(new ClassRemapper(new Opened(new ClassVisitor(Opcodes.ASM9, writer) {
+                @Override
+                public void visitEnd() {
+                    oldNames(obf, internalName, original, cv);
+                    super.visitEnd();
+                }
+            }), asked(obf, internalName)), 0);
 
             if (since.isEmpty()) {
                 return writer.toByteArray();
@@ -439,6 +447,113 @@ public final class ClassRestorer {
             ClassWriter moved = new ClassWriter(0);
             new ClassReader(writer.toByteArray()).accept(new ClassRemapper(moved, later), 0);
             return moved.toByteArray();
+        }
+
+        /**
+         * A method named for the one it overrides is called by its own old name
+         * too: that is what a mod that calls it on this class knows.
+         */
+        private void oldNames(String obf, String internalName, byte[] original, ClassVisitor to) {
+            org.objectweb.asm.commons.Remapper base = names.remapper(this::parentsOf);
+            org.objectweb.asm.commons.Remapper now = asked(obf, internalName);
+            Map<String, String> renamed = new java.util.LinkedHashMap<>();
+            Set<String> taken = new java.util.HashSet<>();
+            new ClassReader(original).accept(new ClassVisitor(Opcodes.ASM9) {
+                @Override
+                public org.objectweb.asm.MethodVisitor visitMethod(int access, String name, String descriptor,
+                        String signature, String[] exceptions) {
+                    String called = now.mapMethodName(obf, name, descriptor);
+                    String form = now.mapMethodDesc(descriptor);
+                    taken.add(called + form);
+
+                    if ((access & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC)) == 0
+                            && !name.startsWith("<")) {
+                        String listed = base.mapMethodName(obf, name, descriptor);
+
+                        if (!listed.equals(called)) {
+                            renamed.put(listed + form, called);
+                        }
+                    }
+
+                    return null;
+                }
+            }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            boolean isInterface = (new ClassReader(original).getAccess() & Opcodes.ACC_INTERFACE) != 0;
+            renamed.forEach((old, called) -> {
+                if (!taken.add(old)) {
+                    return;
+                }
+
+                String form = old.substring(old.indexOf('('));
+                org.objectweb.asm.MethodVisitor out = to.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_SYNTHETIC,
+                        old.substring(0, old.indexOf('(')), form, null, null);
+                out.visitCode();
+                out.visitVarInsn(Opcodes.ALOAD, 0);
+                int slot = 1;
+
+                for (org.objectweb.asm.Type argument : org.objectweb.asm.Type.getArgumentTypes(form)) {
+                    out.visitVarInsn(argument.getOpcode(Opcodes.ILOAD), slot);
+                    slot += argument.getSize();
+                }
+
+                out.visitMethodInsn(isInterface ? Opcodes.INVOKEINTERFACE : Opcodes.INVOKEVIRTUAL, internalName,
+                        called, form, isInterface);
+                org.objectweb.asm.Type answer = org.objectweb.asm.Type.getReturnType(form);
+                out.visitInsn(answer.getOpcode(Opcodes.IRETURN));
+                out.visitMaxs(Math.max(slot, answer.getSize()), slot);
+                out.visitEnd();
+            });
+        }
+
+        /**
+         * The class a method first came from, whose name for it is the one
+         * every override goes by. An old release's own table names each
+         * override for itself, as it was called then: RenderLayer's render is
+         * submit now, and SaddleLayer, which is gone, still said render, so
+         * the game found it drew nothing and stopped on it.
+         */
+        private String first(String obf, String name, String descriptor) {
+            String method = name + descriptor;
+            List<String> above = new ArrayList<>(parentsOf(obf));
+            Set<String> seen = new java.util.HashSet<>();
+            String found = obf;
+
+            for (int i = 0; i < above.size() && above.size() < 64; i++) {
+                String parent = above.get(i);
+
+                if (seen.add(parent)) {
+                    if (overridable(parent).contains(method)) {
+                        found = parent;
+                    }
+
+                    above.addAll(parentsOf(parent));
+                }
+            }
+
+            return found;
+        }
+
+        private Set<String> overridable(String obf) {
+            return overridable.computeIfAbsent(obf, key -> {
+                byte[] bytes = read(key);
+                Set<String> out = new java.util.HashSet<>();
+
+                if (bytes != null) {
+                    new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+                        @Override
+                        public org.objectweb.asm.MethodVisitor visitMethod(int access, String name,
+                                String descriptor, String signature, String[] exceptions) {
+                            if ((access & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) == 0) {
+                                out.add(name + descriptor);
+                            }
+
+                            return null;
+                        }
+                    }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                }
+
+                return out;
+            });
         }
 
         /**
@@ -457,7 +572,9 @@ public final class ClassRestorer {
 
                 @Override
                 public String mapMethodName(String owner, String name, String descriptor) {
-                    return base.mapMethodName(owner, name, descriptor);
+                    return base.mapMethodName(owner.equals(obf) && !name.startsWith("<")
+                            && overridable(obf).contains(name + descriptor) ? first(obf, name, descriptor) : owner,
+                            name, descriptor);
                 }
 
                 @Override

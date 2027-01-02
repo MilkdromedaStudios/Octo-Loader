@@ -24,6 +24,16 @@ import net.minecraft.client.renderer.entity.SkeletonRenderer;
 import net.minecraft.client.renderer.entity.SquidRenderer;
 import net.minecraft.client.renderer.entity.ZombieRenderer;
 import net.minecraft.client.renderer.entity.layers.CustomHeadLayer;
+import com.mojang.datafixers.util.Pair;
+import net.minecraft.client.model.QuadrupedModel;
+import net.minecraft.client.model.geom.builders.CubeDeformation;
+import net.minecraft.client.model.geom.builders.MeshDefinition;
+import net.minecraft.client.renderer.entity.AbstractBoatRenderer;
+import net.minecraft.client.renderer.entity.BoatRenderer;
+import net.minecraft.client.renderer.entity.state.BoatRenderState;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.vehicle.boat.AbstractBoat;
+import net.minecraft.world.entity.vehicle.boat.Boat;
 import octo.game.Hidden;
 import studios.milkdromeda.octo.transform.bridge.InPlaceOf;
 import studios.milkdromeda.octo.transform.bridge.Instead;
@@ -234,5 +244,68 @@ public final class OldMobs {
         protected Horses(EntityRendererProvider.Context context, EntityModel model, EntityModel baby) {
             super(context, model, baby);
         }
+    }
+
+    // ------------------------------------------------------------------- boats
+
+    /**
+     * The renderer of every boat there was, which asked for a boat's texture
+     * and model by the boat; each kind of wood is drawn by one of its own now.
+     */
+    @InPlaceOf(RENDERER + "BoatRenderer")
+    public static class Boats extends BoatRenderer {
+        private EntityModel<BoatRenderState> own;
+
+        public Boats(EntityRendererProvider.Context context, boolean chest) {
+            super(context, chest ? ModelLayers.OAK_CHEST_BOAT : ModelLayers.OAK_BOAT);
+        }
+
+        public Boats(EntityRendererProvider.Context context, ModelLayerLocation layer) {
+            super(context, layer);
+        }
+
+        /** What a mod's own answers for its boats. */
+        public Pair getModelWithLocation(Boat boat) {
+            return null;
+        }
+
+        @Override
+        public void extractRenderState(AbstractBoat boat, BoatRenderState state, float partialTick) {
+            super.extractRenderState(boat, state, partialTick);
+
+            try {
+                Pair<?, ?> found = getModelWithLocation(boat instanceof Boat one ? one : null);
+
+                if (found != null && found.getFirst() instanceof Identifier texture) {
+                    Hidden.write(AbstractBoatRenderer.class, "texture", this, texture);
+                }
+
+                if (found != null && found.getSecond() instanceof EntityModel model) {
+                    own = model;
+                }
+            } catch (NullPointerException e) {
+                // One that goes by what the boat is, asked about a boat that
+                // is not of the class it was: drawn as the game's.
+                own = null;
+            }
+        }
+
+        @Override
+        protected EntityModel<BoatRenderState> model() {
+            return own != null ? own : super.model();
+        }
+    }
+
+    @Instead(RENDERER + "BoatRenderer.<init>")
+    public static BoatRenderer boats(EntityRendererProvider.Context context, boolean chest) {
+        return new Boats(context, chest);
+    }
+
+    // ------------------------------------------------------------------ shapes
+
+    /** The body of a four-legged mob, before its legs could mirror each other. */
+    @Instead("net/minecraft/client/model/QuadrupedModel.createBodyMesh")
+    public static MeshDefinition body(int legs, CubeDeformation wider) {
+        return QuadrupedModel.createBodyMesh(legs, false, false, wider);
     }
 }

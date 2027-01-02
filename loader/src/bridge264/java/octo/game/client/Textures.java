@@ -1,5 +1,7 @@
 package octo.game.client;
 
+import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.client.resources.palette.Palette;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.ExternalTextureProvider;
@@ -164,6 +166,38 @@ public final class Textures {
         @Override
         public void releaseTexture(TextureHandle handle) {
             texture.close();
+        }
+    }
+
+    // ------------------------------------------------------------ trim palettes
+
+    private static final String OLD_PALETTES = "trims/color_palettes/";
+
+    /**
+     * Where the colours an atlas paints textures over in are kept: any texture
+     * until 26.3, which a mod's atlas names by its path, and a folder of their
+     * own since, the game's having moved there from {@code color_palettes}.
+     */
+    @Asks("net/minecraft/client/renderer/texture/atlas/sources/PalettedPermutations.loadPaletteEntryFromImage("
+            + "Lnet/minecraft/server/packs/resources/ResourceManager;Lnet/minecraft/resources/Identifier;)"
+            + "Lnet/minecraft/client/resources/palette/Palette;")
+    public static Palette palette(ResourceManager resources, Identifier id) {
+        if (resources.getResource(Palette.ID_CONVERTER.idToFile(id)).isPresent()) {
+            return null;
+        }
+
+        Resource old = resources.getResource(id.withPath(path -> "textures/" + path + ".png")).orElse(null);
+
+        if (old == null && id.getPath().startsWith(OLD_PALETTES)) {
+            String name = id.getPath().substring(OLD_PALETTES.length());
+            Identifier now = id.withPath(name.equals("trim_palette") ? "trim_base" : "trim/" + name);
+            old = resources.getResource(Palette.ID_CONVERTER.idToFile(now)).orElse(null);
+        }
+
+        try {
+            return old == null ? null : Palette.load(old);
+        } catch (java.io.IOException e) {
+            return null;
         }
     }
 }

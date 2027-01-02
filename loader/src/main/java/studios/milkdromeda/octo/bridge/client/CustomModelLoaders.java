@@ -24,7 +24,9 @@ import studios.milkdromeda.octo.util.OctoLog;
  * The model loaders NeoForge's and Forge's patched client add, for models
  * read by the plain game: {@code neoforge:obj} (and {@code forge:obj}), a
  * Wavefront mesh, and {@code neoforge:composite} (and {@code forge:composite}),
- * a model made of named parts.
+ * a model made of named parts. Those that only say otherwise what the game
+ * can read ({@code separate_transforms}, {@code fluid_container}) are put into
+ * its words.
  *
  * <p>The game reads a model file's {@code parent}, {@code textures} and
  * {@code display} and ignores the {@code loader} it doesn't know, so such a
@@ -84,6 +86,8 @@ public final class CustomModelLoaders {
             return switch (loader) {
                 case "neoforge:obj", "forge:obj" -> obj(json, modelType, original);
                 case "neoforge:composite", "forge:composite" -> composite(json, modelType, original);
+                case "neoforge:separate_transforms", "forge:separate_transforms",
+                        "neoforge:fluid_container", "forge:fluid_container" -> read(original, plain(json).toString());
                 default -> read(original, text);
             };
         } catch (Throwable e) {
@@ -92,6 +96,40 @@ public final class CustomModelLoaders {
                     Failures.describe(Failures.unwrap(e)));
             return read(original, text);
         }
+    }
+
+    /**
+     * A model that is another one said otherwise, as the game can read it: one
+     * with a look for each way it is held, as it looks when nothing else is
+     * said, and a bucket of any fluid, as the bucket.
+     */
+    static JsonObject plain(JsonObject json) {
+        JsonObject out = new JsonObject();
+
+        if (json.get("base") instanceof JsonObject base) {
+            base.entrySet().forEach(entry -> out.add(entry.getKey(), entry.getValue()));
+            json.entrySet().stream().filter(entry -> !out.has(entry.getKey()))
+                    .filter(entry -> !List.of("loader", "base", "perspectives", "parent").contains(entry.getKey()))
+                    .forEach(entry -> out.add(entry.getKey(), entry.getValue()));
+            return out;
+        }
+
+        out.addProperty("parent", "minecraft:item/generated");
+
+        if (json.get("textures") instanceof JsonObject textures) {
+            JsonObject layers = new JsonObject();
+
+            for (String layer : List.of("base", "cover", "fluid")) {
+                if (textures.has(layer)) {
+                    layers.add("layer0", textures.get(layer));
+                    break;
+                }
+            }
+
+            out.add("textures", layers);
+        }
+
+        return out;
     }
 
     private static Object read(Method original, String text) {

@@ -162,7 +162,7 @@ public final class OldExtensions {
 
         String block = water ? "block/water_" : "block/lava_";
 
-        return Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] { type }, (proxy, method, arguments) -> {
+        InvocationHandler says = (proxy, method, arguments) -> {
             switch (method.getName()) {
                 case "getStillTexture" -> {
                     return net.minecraft.resources.Identifier.withDefaultNamespace(block + "still");
@@ -195,7 +195,15 @@ public final class OldExtensions {
                     return method.isDefault() ? InvocationHandler.invokeDefault(proxy, method, arguments) : null;
                 }
             }
-        });
+        };
+
+        try {
+            return Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] { type }, says);
+        } catch (LinkageError e) {
+            // It speaks of something that is not in this game: water then shows as the game has it.
+            LOG.debug("{} cannot be answered for: {}", type.getName(), Failures.describe(e));
+            return null;
+        }
     }
 
     // ----------------------------------------------- where Forge kept them
