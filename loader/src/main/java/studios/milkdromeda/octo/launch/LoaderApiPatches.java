@@ -50,8 +50,8 @@ import studios.milkdromeda.octo.util.OctoLog;
  * has the superclass.
  *
  * <p>This is the API's shape, not its behaviour: an {@code Entity} that is an
- * {@code AttachmentHolder} links, but nothing makes it save its attachments the
- * way patched NeoForge does.
+ * {@code AttachmentHolder} links, and {@code octo.game.world.Attachments} is what
+ * saves its attachments, from 26.4 on.
  */
 public final class LoaderApiPatches {
     private static final OctoLog LOG = OctoLog.of(LoaderApiPatches.class);

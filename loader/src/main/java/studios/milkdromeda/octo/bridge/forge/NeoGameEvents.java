@@ -128,6 +128,40 @@ public final class NeoGameEvents {
         }
     }
 
+    /** The levels already told of. */
+    private static final java.util.Set<Object> ADDED = java.util.Collections.synchronizedSet(
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
+
+    /**
+     * Says of each level the server has that it is there, once. Mods ask the
+     * server for it then: told while the overworld was being made, Create found
+     * the server without one, and never read its tracks and trains, or saved them.
+     */
+    public static void levelsAdded(Object server) {
+        try {
+            for (Object level : (Iterable<?>) server.getClass().getMethod("getAllLevels").invoke(server)) {
+                if (ADDED.add(level)) {
+                    attached(level);
+                    levelLoad(level);
+                }
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            report("LevelEvent$Load", e);
+        }
+    }
+
+    /** What was attached to a level, read before anything asks for it. */
+    private static void attached(Object level) {
+        try {
+            Class.forName("octo.game.world.Attachments", true, level.getClass().getClassLoader())
+                    .getMethod("level", Object.class).invoke(null, level);
+        } catch (ClassNotFoundException e) {
+            // A game older than what it was written for.
+        } catch (ReflectiveOperationException | LinkageError e) {
+            report("a level's attachments", e);
+        }
+    }
+
     public static void levelLoad(Object level) {
         post(level, EVENT + "level.LevelEvent$Load", level);
         ForgeGameEvents.post(level, "level.LevelEvent$Load");

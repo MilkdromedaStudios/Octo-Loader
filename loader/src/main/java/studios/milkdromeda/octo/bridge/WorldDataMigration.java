@@ -61,6 +61,11 @@ public final class WorldDataMigration {
     private WorldDataMigration() {
     }
 
+    /** What a way of choosing a block, or anything else with a type, is called now. */
+    public static String providerNow(String type) {
+        return PROVIDERS.getOrDefault(type, type);
+    }
+
     /** Where data kept in {@code directory} before is kept now. */
     public static String directoryNow(String directory) {
         return MOVED.getOrDefault(directory, directory);
