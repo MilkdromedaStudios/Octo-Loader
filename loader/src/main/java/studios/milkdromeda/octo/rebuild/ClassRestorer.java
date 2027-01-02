@@ -57,7 +57,7 @@ public final class ClassRestorer {
     private static final OctoLog LOG = OctoLog.of(ClassRestorer.class);
 
     /** Bumped whenever restored classes are written differently, so old copies are not reused. */
-    private static final String FORMAT = "3";
+    private static final String FORMAT = "4";
 
     private static final List<String> GAME_PACKAGES = List.of("net/minecraft/", "com/mojang/");
     private static final List<String> CLIENT_PACKAGES = List.of(

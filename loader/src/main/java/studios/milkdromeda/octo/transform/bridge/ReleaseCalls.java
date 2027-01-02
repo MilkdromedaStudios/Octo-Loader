@@ -18,6 +18,7 @@ import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TypeInsnNode;
+import studios.milkdromeda.octo.compat.Era;
 import studios.milkdromeda.octo.transform.MemberIndex;
 import studios.milkdromeda.octo.transform.TransformContext;
 import studios.milkdromeda.octo.transform.Transformer;
@@ -102,7 +103,8 @@ public final class ReleaseCalls implements Transformer {
         ClassReader reader = new ClassReader(bytes);
         ClassNode node = new ClassNode();
         reader.accept(node, 0);
-        Rewrite rewrite = new Rewrite(node);
+        Rewrite rewrite = new Rewrite(node, early && context.mod() != null
+                && context.mod().era().isOlderThan(Era.UNOBFUSCATED));
 
         // The methods added while rewriting are appended and come round too.
         for (int i = 0; i < node.methods.size(); i++) {
@@ -127,11 +129,14 @@ public final class ReleaseCalls implements Transformer {
         private final ClassNode node;
         private final boolean isInterface;
         private final Map<String, Handle> adapters = new HashMap<>();
+        /** Whether the mod is from before the names some of the game's members have were given to them. */
+        private final boolean old;
         private int lambdas;
         boolean changed;
 
-        Rewrite(ClassNode node) {
+        Rewrite(ClassNode node, boolean old) {
             this.node = node;
+            this.old = old;
             this.isInterface = (node.access & Opcodes.ACC_INTERFACE) != 0;
         }
 
@@ -195,7 +200,9 @@ public final class ReleaseCalls implements Transformer {
                 }
             }
 
-            if (game.hasMethod(call.owner, call.name, call.desc)) {
+            if (game.hasMethod(call.owner, call.name, call.desc) && !(old && bridges.isSomethingElse(call.owner,
+                    call.name, call.getOpcode() == Opcodes.INVOKESTATIC ? call.desc
+                            : "(L" + call.owner + ";" + call.desc.substring(1), false))) {
                 return;
             }
 
@@ -322,7 +329,9 @@ public final class ReleaseCalls implements Transformer {
 
         private void field(MethodNode method, FieldInsnNode field) {
             if (field.owner.startsWith("java/") || game.shape(field.owner) == null
-                    || game.hasField(field.owner, field.name, field.desc) || !reachesGame(field.owner)) {
+                    || game.hasField(field.owner, field.name, field.desc)
+                            && !(old && bridges.isSomethingElse(field.owner, field.name, field.desc, true))
+                    || !reachesGame(field.owner)) {
                 return;
             }
 

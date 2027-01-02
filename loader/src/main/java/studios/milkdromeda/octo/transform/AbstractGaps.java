@@ -35,6 +35,9 @@ import studios.milkdromeda.octo.util.OctoLog;
  * <li>the class's own method of that name taking one argument more —
  * {@code assemble(input, registries)} — with the registries, or a default,
  * filled in;</li>
+ * <li>its own method of that name taking the same as less: a tree's leaves
+ * are placed in a level where they were in something only read and written
+ * to;</li>
  * <li>its own method of that name taking fewer, where the game hands over
  * something more now: a particle's provider is given a random source
  * besides;</li>
@@ -224,7 +227,9 @@ public final class AbstractGaps implements Transformer {
         out.visitCode();
         String how;
         String wider = widerOverload(name, descriptor, own, chain);
-        String narrower = wider == null ? narrowerOverload(name, descriptor, own, chain) : null;
+        String looser = wider == null ? looserOverload(name, descriptor, own, chain) : null;
+        String narrower = looser != null ? looser : wider == null ? narrowerOverload(name, descriptor, own, chain)
+                : null;
         String renamed = wider == null && narrower == null ? renamed(name, descriptor, own, chain) : null;
 
         if (wider != null || narrower != null || renamed != null) {
@@ -333,6 +338,40 @@ public final class AbstractGaps implements Transformer {
         }
 
         return null;
+    }
+
+    /** The class's own {@code name} that takes each of this method's arguments as something it is a kind of. */
+    private String looserOverload(String name, String descriptor, Map<String, Integer> own,
+            List<MemberIndex.Shape> chain) {
+        Type[] arguments = Type.getArgumentTypes(descriptor);
+        Type returned = Type.getReturnType(descriptor);
+
+        for (String candidate : concrete(own, chain)) {
+            if (!candidate.startsWith(name + "(")) {
+                continue;
+            }
+
+            String candidateDescriptor = candidate.substring(name.length());
+            Type[] taken = Type.getArgumentTypes(candidateDescriptor);
+            boolean fits = taken.length == arguments.length
+                    && isKindOf(Type.getReturnType(candidateDescriptor), returned);
+
+            for (int i = 0; fits && i < taken.length; i++) {
+                fits = isKindOf(arguments[i], taken[i]);
+            }
+
+            if (fits) {
+                return candidateDescriptor;
+            }
+        }
+
+        return null;
+    }
+
+    private boolean isKindOf(Type type, Type wanted) {
+        return type.equals(wanted) || type.getSort() == Type.OBJECT && wanted.getSort() == Type.OBJECT
+                && !wanted.getInternalName().equals("java/lang/Object")
+                && index.isSubtype(type.getInternalName(), wanted.getInternalName());
     }
 
     /** The class's own {@code name} with all but the last of this method's arguments; none at all is no sign. */

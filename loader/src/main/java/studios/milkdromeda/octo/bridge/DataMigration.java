@@ -40,7 +40,104 @@ public final class DataMigration {
             }
         }
 
-        return ingredients(recipe);
+        return ingredients(named(result(recipe)));
+    }
+
+    /** Items the game has since named otherwise. */
+    private static final Map<String, String> ITEMS = Map.of(
+            "minecraft:grass", "minecraft:short_grass",
+            "minecraft:chain", "minecraft:iron_chain",
+            "minecraft:scute", "minecraft:turtle_scute");
+
+    /** Whether this game reads loot and predicates as 26.3 began to. */
+    private static volatile boolean newLoot;
+
+    static void readsNewLoot(boolean reads) {
+        newLoot = reads;
+    }
+
+    /** The names of things this game calls something else, wherever they stand by themselves. */
+    static JsonElement named(JsonElement json) {
+        if (!newLoot) {
+            return json;
+        }
+
+        if (json instanceof JsonPrimitive text && text.isString()) {
+            String now = ITEMS.get(text.getAsString());
+            return now == null ? json : new JsonPrimitive(now);
+        }
+
+        if (json instanceof JsonArray array) {
+            JsonArray out = new JsonArray();
+            array.forEach(value -> out.add(named(value)));
+            return out;
+        }
+
+        if (json instanceof JsonObject object) {
+            JsonObject out = new JsonObject();
+            object.entrySet().forEach(entry -> out.add(entry.getKey(), named(entry.getValue())));
+            return out;
+        }
+
+        return json;
+    }
+
+    /**
+     * A loot table, predicate or item modifier as this game reads it, or
+     * {@code null} when its conditions say it is not to be loaded.
+     */
+    public static JsonElement loot(JsonElement json, Predicate<String> modLoaded) {
+        return !isWanted(json, modLoaded) ? null : newLoot ? LootMigration.loot(named(json)) : json;
+    }
+
+    /**
+     * What one of the game's own recipes makes, which until 1.20.5 named it
+     * {@code item}, and until 1.21 was the name alone with the count beside it.
+     */
+    private static JsonElement result(JsonElement recipe) {
+        if (!(recipe instanceof JsonObject object) || !newLoot) {
+            return recipe;
+        }
+
+        String type = string(object.get("type"));
+
+        if (type == null || type.indexOf(':') >= 0 && !type.startsWith("minecraft:")) {
+            // A mod's own kind, which it reads for itself: only the
+            // components of what it makes are the game's to read.
+            return components(recipe);
+        }
+
+        JsonObject out = object.deepCopy();
+        JsonElement result = out.get("result");
+
+        if (result instanceof JsonObject stack) {
+            out.add("result", LootMigration.stack(stack));
+        } else if (result instanceof JsonPrimitive name && name.isString() && out.has("count")) {
+            JsonObject stack = new JsonObject();
+            stack.add("id", name);
+            stack.add("count", out.remove("count"));
+            out.add("result", stack);
+        }
+
+        return out;
+    }
+
+    private static JsonElement components(JsonElement json) {
+        if (json instanceof JsonArray array) {
+            JsonArray out = new JsonArray();
+            array.forEach(value -> out.add(components(value)));
+            return out;
+        }
+
+        if (json instanceof JsonObject object) {
+            JsonObject out = new JsonObject();
+            object.entrySet().forEach(entry -> out.add(entry.getKey(), entry.getKey().equals("components")
+                    && entry.getValue() instanceof JsonObject components ? LootMigration.components(components)
+                            : components(entry.getValue())));
+            return out;
+        }
+
+        return json;
     }
 
     /**
@@ -80,11 +177,24 @@ public final class DataMigration {
             }
         }
 
-        return object;
+        return newLoot ? LootMigration.advancement((JsonObject) named(object)) : object;
     }
 
     private static String string(JsonElement element) {
         return element != null && element.isJsonPrimitive() ? element.getAsString() : null;
+    }
+
+    /** Whether an entry's own conditions let it load: another mod's being there, for one. */
+    static boolean isWanted(JsonElement entry, Predicate<String> modLoaded) {
+        if (entry instanceof JsonObject object) {
+            for (String key : new String[] { "neoforge:conditions", "conditions", "forge:conditions" }) {
+                if (object.get(key) instanceof JsonArray conditions && !allHold(conditions, modLoaded)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     private static boolean allHold(JsonArray conditions, Predicate<String> modLoaded) {
@@ -171,7 +281,7 @@ public final class DataMigration {
 
         JsonArray optional = new JsonArray();
 
-        for (JsonElement value : values) {
+        for (JsonElement value : (JsonArray) named(values)) {
             if (value instanceof JsonPrimitive id && id.isString()) {
                 JsonObject entry = new JsonObject();
                 entry.add("id", id);

@@ -70,6 +70,8 @@ public final class ClassRelinker implements Transformer {
     /** Families of packages a moved class is looked for within. */
     private static final List<String> FAMILIES = List.of("net/minecraft/", "com/mojang/", "net/fabricmc/fabric/");
 
+    private static final String BLOCKS = "net/minecraft/world/level/block/";
+
     /**
      * Classes something of another name took over from, which neither rule can
      * tell: asked only when the first is absent and the second is there.
@@ -86,6 +88,24 @@ public final class ClassRelinker implements Transformer {
             Map.entry("net/minecraft/util/random/WeightedEntry$Wrapper", "net/minecraft/util/random/Weighted"),
             // The same seven kinds of click, by another name.
             Map.entry("net/minecraft/world/inventory/ClickType", "net/minecraft/world/inventory/ContainerInput"),
+            // What a feature or a carver was made into with its settings is
+            // the feature itself now, a tree's settings the tree among them.
+            Map.entry("net/minecraft/world/level/levelgen/feature/ConfiguredFeature",
+                    "net/minecraft/world/level/levelgen/feature/Feature"),
+            Map.entry("net/minecraft/world/level/levelgen/feature/configurations/TreeConfiguration",
+                    "net/minecraft/world/level/levelgen/feature/TreeFeature"),
+            Map.entry("net/minecraft/world/level/levelgen/carver/ConfiguredWorldCarver",
+                    "net/minecraft/world/level/levelgen/carver/WorldCarver"),
+            // Blocks and a mob called something else since, that mods build on
+            // and ask whether a block is one of.
+            Map.entry("net/minecraft/world/level/block/FarmBlock", BLOCKS + "FarmlandBlock"),
+            Map.entry("net/minecraft/world/level/block/DirtPathBlock", BLOCKS + "PathBlock"),
+            Map.entry("net/minecraft/world/level/block/SnowyDirtBlock", BLOCKS + "SnowyBlock"),
+            Map.entry("net/minecraft/world/level/block/SpreadingSnowyDirtBlock", BLOCKS + "SpreadingSnowyBlock"),
+            Map.entry("net/minecraft/world/level/block/RedStoneWireBlock", BLOCKS + "RedstoneWireBlock"),
+            Map.entry("net/minecraft/world/level/block/GlassBlock", BLOCKS + "TransparentBlock"),
+            Map.entry("net/minecraft/world/level/block/AbstractGlassBlock", BLOCKS + "TransparentBlock"),
+            Map.entry("net/minecraft/world/entity/monster/EnderMan", "net/minecraft/world/entity/monster/Enderman"),
             // A render type was of this class when it was put together of
             // pieces, and nothing but the class above it is left.
             Map.entry("net/minecraft/client/renderer/RenderType$CompositeRenderType",
@@ -183,10 +203,29 @@ public final class ClassRelinker implements Transformer {
 
     @Override
     public byte[] transform(String className, byte[] bytes, TransformContext context) {
+        return relink(bytes, context, null);
+    }
+
+    /**
+     * The same for a class added back from an old release, which keeps its own
+     * name and its nest's: what else it names is then what the mods' classes
+     * name. Left alone, the old criteria were each added back for one another,
+     * and every one of them was a class nothing in this game made.
+     */
+    public byte[] aroundRestored(String className, byte[] bytes, TransformContext context) {
+        int dollar = className.indexOf('$');
+        return relink(bytes, context, dollar < 0 ? className : className.substring(0, dollar));
+    }
+
+    private byte[] relink(byte[] bytes, TransformContext context, String kept) {
         boolean[] changed = { false };
         Remapper remapper = new Remapper() {
             @Override
             public String map(String internalName) {
+                if (kept != null && (internalName.equals(kept) || internalName.startsWith(kept + "$"))) {
+                    return internalName;
+                }
+
                 String replacement = replacementFor(internalName);
 
                 if (replacement != null) {

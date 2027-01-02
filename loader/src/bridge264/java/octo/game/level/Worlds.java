@@ -46,6 +46,21 @@ public final class Worlds {
         return level instanceof ServerLevel server ? server.getGameRules() : new GameRules(level.enabledFeatures());
     }
 
+    /** A level's data had them, and a server has its one set now. */
+    @Instead("net/minecraft/world/level/storage/LevelData.getGameRules")
+    public static GameRules rules(net.minecraft.world.level.storage.LevelData data) {
+        net.minecraft.server.MinecraftServer server = octo.game.data.Running.server();
+        return server != null ? server.getGameRules()
+                : new GameRules(net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS);
+    }
+
+    @Instead("net/minecraft/world/level/storage/WorldData.getGameRules")
+    public static GameRules rules(net.minecraft.world.level.storage.WorldData data) {
+        net.minecraft.server.MinecraftServer server = octo.game.data.Running.server();
+        return server != null ? server.getGameRules()
+                : new GameRules(net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS);
+    }
+
     @Instead("net/minecraft/world/level/gamerules/GameRules.getBoolean")
     public static boolean isOn(GameRules rules, GameRule<?> rule) {
         return rule != null && rules.get(rule) instanceof Boolean on && on;

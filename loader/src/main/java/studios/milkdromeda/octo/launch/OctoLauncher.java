@@ -534,6 +534,15 @@ public final class OctoLauncher {
                 }
             }
 
+            // Their packets last, as NeoForge closes the network once the mods
+            // are set up: MCreator's mods add theirs in common setup, and
+            // refuse them, as they should, once they were asked for the lot.
+            // Without them in NeoForge's table, the first packet a mod sends
+            // cannot be written and drops the player.
+            if (!apiLibraries.isEmpty() && mods.stream().anyMatch(mod -> mod.format() == ModFormat.NEOFORGE)) {
+                studios.milkdromeda.octo.bridge.forge.ModPayloads.setup(classLoader);
+            }
+
             if (!deferred.isEmpty()) {
                 LOG.info("holding {} until the game has started", describe(deferred));
                 // Fabric and Quilt run their client initialisers as the client
@@ -1071,6 +1080,12 @@ public final class OctoLauncher {
 
             if (!context.compat().strict()) {
                 classLoader.addGlobalTransformer(new RegistryLoadGuard());
+
+                if (release != null) {
+                    classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.WorldDataHook());
+                    studios.milkdromeda.octo.bridge.WorldData.read();
+                }
+
                 classLoader.addGlobalTransformer(new NullTagGuard());
                 classLoader.addGlobalTransformer(new GameMethodGuard());
                 classLoader.addGlobalTransformer(new studios.milkdromeda.octo.transform.RecipeGuard());
@@ -1127,10 +1142,13 @@ public final class OctoLauncher {
                             return RestoredBridges.transform(className, named);
                         }
 
+                        byte[] named = relinker == null ? bytes
+                                : relinker.aroundRestored(className, bytes, context);
+
                         // FinalOverrides as well: ItemNameBlockItem, added
                         // back for Farmer's Delight, overrides a method 26.x
                         // made final, and could not be defined.
-                        byte[] fitted = finals.transform(className, fit.transform(className, bytes, context), context);
+                        byte[] fitted = finals.transform(className, fit.transform(className, named, context), context);
 
                         for (Transformer step : beforeGaps) {
                             fitted = step.transform(className, fitted, context);

@@ -92,7 +92,7 @@ public final class OldView {
         DimensionSpecialEffects theirs = all.get(level.dimension().identifier());
 
         if (theirs == null) {
-            theirs = level.dimensionTypeRegistration().unwrapKey().map(key -> all.get(key.identifier())).orElse(null);
+            theirs = all.get(octo.game.level.Dimensions.effects(level.dimensionType()));
         }
 
         return theirs != null ? theirs : all.get(Identifier.withDefaultNamespace(

@@ -33,6 +33,13 @@ public @interface Instead {
      */
     String descriptor() default "";
 
+    /**
+     * Whether it answers even where the game has the member still: one whose
+     * name was taken over by something else. Only for mods from before 26.1,
+     * which are older than every such change Octo bridges.
+     */
+    boolean always() default false;
+
     /** {@code SUPER} is the call an override makes to what it overrides. */
     enum Kind {
         CALL, READ, WRITE, SUPER

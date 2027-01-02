@@ -47,8 +47,8 @@ public final class MappingSet {
     private final Map<MemberKey, String> methods;
     private final Map<MemberKey, String> fields;
     /** owner + name to target, for the many tables whose descriptors do not line up. */
-    private final Map<String, String> methodsByName;
-    private final Map<String, String> fieldsByName;
+    private final Map<String, Named> methodsByName;
+    private final Map<String, Named> fieldsByName;
     /** name alone to target, for unique-identifier namespaces and unambiguous renames. */
     private final Map<String, String> globalMethods;
     private final Map<String, String> globalFields;
@@ -77,23 +77,71 @@ public final class MappingSet {
      * name alone is correct and recovers the mapping. Where it is not — an
      * overloaded method with different targets per signature — the entry is
      * dropped, and only an exact descriptor match will do.
+     *
+     * <p>What the descriptors looked like is kept, since a name alone says
+     * little where it is a short one: in the game's own obfuscated classes a
+     * goal's {@code a()} is its {@code canUse}, and the {@code a(EnumSet)} it
+     * calls is not.
      */
-    private static Map<String, String> indexByName(Map<MemberKey, String> members) {
-        Map<String, String> index = new HashMap<>();
+    private static Map<String, Named> indexByName(Map<MemberKey, String> members) {
+        Map<String, Named> index = new HashMap<>();
 
         for (Map.Entry<MemberKey, String> entry : members.entrySet()) {
-            String key = entry.getKey().owner() + "#" + entry.getKey().name();
-            String existing = index.putIfAbsent(key, entry.getValue());
+            MemberKey key = entry.getKey();
+            String shape = shape(key.descriptor());
+            index.merge(key.owner() + "#" + key.name(), new Named(entry.getValue(), Set.of(shape)), (known, other) -> {
+                if (known.to() == null || !known.to().equals(other.to())) {
+                    return new Named(null, Set.of());
+                }
 
-            if (existing != null && !existing.equals(entry.getValue())) {
-                index.put(key, AMBIGUOUS);
-            }
+                if (known.shapes().contains(shape)) {
+                    return known;
+                }
+
+                Set<String> shapes = new HashSet<>(known.shapes());
+                shapes.add(shape);
+                return new Named(known.to(), shapes);
+            });
         }
 
         return index;
     }
 
-    private static final String AMBIGUOUS = "\u0000ambiguous";
+    /**
+     * What every member of one name in a class is called now.
+     *
+     * @param to     the name, or {@code null} when they are not all called the same
+     * @param shapes what their descriptors look like, class names aside
+     */
+    private record Named(String to, Set<String> shapes) {
+        String as(String descriptor) {
+            return to == null || descriptor != null && !shapes.contains(ANY)
+                    && !shapes.contains(shape(descriptor)) ? null : to;
+        }
+    }
+
+    private static final String ANY = "";
+
+    /** A descriptor with no class named in it: how many arguments, and which of them are numbers. */
+    private static String shape(String descriptor) {
+        if (descriptor == null) {
+            return ANY;
+        }
+
+        StringBuilder out = new StringBuilder(descriptor.length());
+
+        for (int i = 0; i < descriptor.length(); i++) {
+            char c = descriptor.charAt(i);
+            out.append(c);
+
+            if (c == 'L') {
+                int end = descriptor.indexOf(';', i);
+                i = end < 0 ? descriptor.length() : end;
+            }
+        }
+
+        return out.toString();
+    }
 
     public static Builder builder(String name) {
         return new Builder(name);
@@ -162,25 +210,22 @@ public final class MappingSet {
     }
 
     private String lookupMethod(String owner, String name, String descriptor) {
-        String mapped = methods.get(new MemberKey(owner, name, descriptor));
+        String mapped = listed(methods, owner, name, descriptor);
+        return mapped != null ? mapped : called(methodsByName, globalMethods, owner, name, descriptor);
+    }
 
-        if (mapped != null) {
-            return mapped;
-        }
+    /** What the table says of exactly this member. */
+    private static String listed(Map<MemberKey, String> members, String owner, String name, String descriptor) {
+        String mapped = members.get(new MemberKey(owner, name, descriptor));
+        return mapped != null ? mapped : members.get(new MemberKey(owner, name, null));
+    }
 
-        mapped = methods.get(new MemberKey(owner, name, null));
-
-        if (mapped != null) {
-            return mapped;
-        }
-
-        mapped = methodsByName.get(owner + "#" + name);
-
-        if (mapped != null && !mapped.equals(AMBIGUOUS)) {
-            return mapped;
-        }
-
-        return globalMethods.get(name);
+    /** What it says of the one member of this name, whose descriptor may be in other names. */
+    private static String called(Map<String, Named> byName, Map<String, String> global, String owner, String name,
+            String descriptor) {
+        Named named = byName.get(owner + "#" + name);
+        String mapped = named == null ? null : named.as(descriptor);
+        return mapped != null ? mapped : global.get(name);
     }
 
     public String mapField(String owner, String name, String descriptor) {
@@ -189,25 +234,8 @@ public final class MappingSet {
     }
 
     private String lookupField(String owner, String name, String descriptor) {
-        String mapped = fields.get(new MemberKey(owner, name, descriptor));
-
-        if (mapped != null) {
-            return mapped;
-        }
-
-        mapped = fields.get(new MemberKey(owner, name, null));
-
-        if (mapped != null) {
-            return mapped;
-        }
-
-        mapped = fieldsByName.get(owner + "#" + name);
-
-        if (mapped != null && !mapped.equals(AMBIGUOUS)) {
-            return mapped;
-        }
-
-        return globalFields.get(name);
+        String mapped = listed(fields, owner, name, descriptor);
+        return mapped != null ? mapped : called(fieldsByName, globalFields, owner, name, descriptor);
     }
 
     /**
@@ -524,41 +552,46 @@ public final class MappingSet {
                 return name;
             }
 
-            String mapped = lookupMethod(owner, name, descriptor);
-
-            if (mapped == null && parents != null) {
-                mapped = inherited(owner, name, descriptor, true, new HashSet<>());
-            }
-
-            return mapped != null ? mapped : name;
+            return find(owner, name, descriptor, true);
         }
 
         @Override
         public String mapFieldName(String owner, String name, String descriptor) {
-            String mapped = lookupField(owner, name, descriptor);
+            return find(owner, name, descriptor, false);
+        }
 
-            if (mapped == null && parents != null) {
-                mapped = inherited(owner, name, descriptor, false, new HashSet<>());
+        /**
+         * The member itself first, wherever above the owner it is listed, and
+         * only then one of its name: a class's own {@code a()} says nothing
+         * about the {@code a(EnumSet)} it has from its superclass.
+         */
+        private String find(String owner, String name, String descriptor, boolean method) {
+            String mapped = above(owner, name, descriptor, method, true, new HashSet<>());
+
+            if (mapped == null) {
+                mapped = above(owner, name, descriptor, method, false, new HashSet<>());
             }
 
             return mapped != null ? mapped : name;
         }
 
-        private String inherited(String owner, String name, String descriptor, boolean method, Set<String> seen) {
+        private String above(String owner, String name, String descriptor, boolean method, boolean exactly,
+                Set<String> seen) {
+            String mapped = exactly ? listed(method ? methods : fields, owner, name, descriptor)
+                    : called(method ? methodsByName : fieldsByName, method ? globalMethods : globalFields, owner, name,
+                            descriptor);
+
             // A name the compiler made is private to the class that has it:
             // Block's lambda$static$3 renumbered says nothing about the
             // lambda$static$3 of a mod's block, and following it there gave
             // Create's FluidTankBlock two methods of one name.
-            if (owner == null || name.indexOf('$') >= 0 || !seen.add(owner) || seen.size() > 64) {
-                return null;
+            if (mapped != null || parents == null || owner == null || name.indexOf('$') >= 0 || !seen.add(owner)
+                    || seen.size() > 64) {
+                return mapped;
             }
 
             for (String parent : parents.apply(owner)) {
-                String mapped = method ? lookupMethod(parent, name, descriptor) : lookupField(parent, name, descriptor);
-
-                if (mapped == null) {
-                    mapped = inherited(parent, name, descriptor, method, seen);
-                }
+                mapped = above(parent, name, descriptor, method, exactly, seen);
 
                 if (mapped != null) {
                     return mapped;
